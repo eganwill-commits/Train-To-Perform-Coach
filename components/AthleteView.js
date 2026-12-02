@@ -125,7 +125,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   useEffect(() => {
     async function load() {
       const [pRes, eRes, lRes, vRes, gRes, bRes] = await Promise.all([
-        supabase.from("programs").select("*").eq("athlete_id", athlete.id),
+        supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true }),
         supabase.from("exercises").select("*"),
         supabase.from("logs").select("*").eq("athlete_id", athlete.id).order("date", { ascending: false }),
         supabase.from("video_submissions").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: false }),
@@ -148,7 +148,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
     if (!loaded) return;
     const poll = setInterval(async () => {
       const [pRes, vRes, bRes] = await Promise.all([
-        supabase.from("programs").select("*").eq("athlete_id", athlete.id),
+        supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true }),
         supabase.from("video_submissions").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: false }),
         supabase.from("baselines").select("*").eq("athlete_id", athlete.id).order("sort_order", { ascending: true }),
       ]);
@@ -157,6 +157,31 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
       if (bRes.data) setBaselines(bRes.data);
     }, 30000);
     return () => clearInterval(poll);
+  }, [loaded, athlete.id]);
+
+  /*
+    Coach changes reach the athlete right away, without a reload. The 30-second poll above
+    stops while a phone has the app in the background, so a program changed while the
+    phone was in a pocket showed the old version until it ticked. Now any change to this
+    athlete's programs refetches them at once, and so does coming back to the app.
+  */
+  useEffect(() => {
+    if (!loaded) return;
+    const refetch = async () => {
+      const { data } = await supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true });
+      if (data) setPrograms(data);
+    };
+    const channel = supabase.channel(`athlete-programs-${athlete.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "programs", filter: `athlete_id=eq.${athlete.id}` }, () => { refetch(); })
+      .subscribe();
+    const onVis = () => { if (!document.hidden) refetch(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onVis);
+    return () => {
+      supabase.removeChannel(channel);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onVis);
+    };
   }, [loaded, athlete.id]);
 
   // Realtime subscription for logs — instant updates
