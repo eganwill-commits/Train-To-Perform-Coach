@@ -146,12 +146,26 @@ export default function CoachApp({ onLogout }) {
     const poll = setInterval(async () => {
       const [vRes, pRes] = await Promise.all([
         supabase.from("video_submissions").select("*").order("created_at", { ascending: false }),
-        supabase.from("programs").select("*"),
+        // Same order as the first load. Without it the 30-second refresh handed programs
+        // back in whatever order the database chose, and lists reshuffled on screen.
+        supabase.from("programs").select("*").order("created_at", { ascending: true }),
       ]);
       if (vRes.data) setVideoSubs(vRes.data);
       if (pRes.data) setPrograms(pRes.data);
     }, 30000);
     return () => clearInterval(poll);
+  }, [loaded]);
+
+  // Program changes saved anywhere else show up here at once, not on the next 30-second poll.
+  useEffect(() => {
+    if (!loaded) return;
+    const channel = supabase.channel("coach-programs-realtime")
+      .on("postgres_changes", { event: "*", schema: "public", table: "programs" }, async () => {
+        const { data } = await supabase.from("programs").select("*").order("created_at", { ascending: true });
+        if (data) setPrograms(data);
+      })
+      .subscribe();
+    return () => supabase.removeChannel(channel);
   }, [loaded]);
 
   // Realtime subscription for logs — instant updates
