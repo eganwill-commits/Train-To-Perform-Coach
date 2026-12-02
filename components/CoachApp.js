@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase, supabaseUrl, supabaseAnonKey } from "../lib/supabase";
+import { mergeWeeks } from "../lib/mergeProgram";
 import { setSandbox } from "../lib/sandbox";
 import { PILLAR_COLORS, GENERIC_COLORS, NAV_ITEMS } from "../lib/constants";
 import Dashboard from "./Dashboard";
@@ -232,6 +233,26 @@ export default function CoachApp({ onLogout }) {
   }, []);
 
   const updateProgram = useCallback(async (id, updates) => {
+    /*
+      Never save weeks over a newer version. Read what is in the database now and merge
+      this screen's changes into it (lib/mergeProgram.js): edits made elsewhere since the
+      screen loaded are kept, and where both touched the same field the saved version wins.
+    */
+    if (updates && updates.weeks) {
+      const base = programsRef.current.find(p => p.id === id)?.weeks;
+      const { data: db, error: readErr } = await supabase.from("programs").select("weeks").eq("id", id).single();
+      if (readErr) { console.error("updateProgram: could not read current weeks", readErr); return { error: readErr }; }
+      const { weeks, conflicts, changedElsewhere } = mergeWeeks(base, updates.weeks, db?.weeks);
+      updates = { ...updates, weeks };
+      if (changedElsewhere) console.info("updateProgram: merged with changes saved since this screen loaded", id);
+      if (conflicts.length) {
+        console.warn("updateProgram: kept the saved version at", conflicts);
+        if (typeof window !== "undefined") window.alert(
+          "This program was updated after you opened it. Your change was saved, but where the same field had already been changed, the newer saved version was kept:\n\n" +
+          conflicts.slice(0, 8).join("\n") + (conflicts.length > 8 ? `\n…and ${conflicts.length - 8} more` : "")
+        );
+      }
+    }
     const { error } = await supabase.from("programs").update(updates).eq("id", id);
     if (!error) setPrograms(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
     // Callers that need to know (the Session Library reports per program) read this;
