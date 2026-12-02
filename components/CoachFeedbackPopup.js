@@ -57,58 +57,64 @@ function exerciseFromTitle(title) {
   return m ? m[1] : "";
 }
 
+/*
+  Driven by the feedback rows themselves, not by the bell. An item shows until the
+  athlete has actually seen it (its own read stamp is set), so clearing the bell with
+  "Mark all read" no longer hides feedback that was never opened. Looks back 45 days so
+  an athlete returning from a break is not buried under months of old notes; anything
+  older still shows on the exercise card under "Coach, last time".
+*/
+const LOOKBACK_DAYS = 45;
+const hasMedia = (m) => Array.isArray(m) && m.length > 0;
+
 async function loadItems(athleteId) {
-  const { data: alerts, error } = await supabase.from("athlete_alerts").select("*")
-    .eq("athlete_id", athleteId).is("read_at", null).in("kind", FEEDBACK_KINDS)
-    .order("created_at", { ascending: true }).limit(20);
-  if (error) { console.error("feedback popup: alerts fetch failed", error); return []; }
-  if (!alerts?.length) return [];
-
-  const ids = (t) => alerts.filter(a => a.ref_table === t && a.ref_id).map(a => a.ref_id);
-  const vidIds = ids("video_submissions");
-  const logIds = ids("log_replies");
-  const [vRes, lRes] = await Promise.all([
-    vidIds.length ? supabase.from("video_submissions").select("*").in("id", vidIds) : { data: [] },
-    logIds.length ? supabase.from("logs").select("*").in("id", logIds) : { data: [] },
+  const since = new Date(Date.now() - LOOKBACK_DAYS * 86400000).toISOString();
+  const [vRes, lRes, cRes, aRes] = await Promise.all([
+    supabase.from("video_submissions").select("*").eq("athlete_id", athleteId).is("feedback_read_at", null).gte("created_at", since),
+    supabase.from("logs").select("*").eq("athlete_id", athleteId).is("coach_reply_read_at", null).gte("date", since.slice(0, 10)),
+    supabase.from("exercise_comments").select("*").eq("athlete_id", athleteId).eq("author_role", "coach").is("read_at", null).gte("created_at", since),
+    supabase.from("athlete_alerts").select("*").eq("athlete_id", athleteId).in("kind", FEEDBACK_KINDS).gte("created_at", since),
   ]);
-  const vids = new Map((vRes.data || []).map(v => [String(v.id), v]));
-  const logs = new Map((lRes.data || []).map(l => [String(l.id), l]));
+  [vRes, lRes, cRes, aRes].forEach(r => { if (r.error) console.error("feedback popup: fetch failed", r.error); });
+  const alerts = aRes.data || [];
+  const alertFor = (refTable, refId) => alerts.find(a => a.ref_table === refTable && String(a.ref_id) === String(refId)) || null;
 
-  return alerts.map(a => {
-    const base = {
-      alert: a, kind: a.kind, at: a.created_at,
-      exercise: exerciseFromTitle(a.title), text: a.body, media: null,
-      theirs: null, page: a.link_page, focus: null,
-    };
-    if (a.ref_table === "video_submissions") {
-      const v = vids.get(String(a.ref_id));
-      if (v) Object.assign(base, {
-        exercise: v.exercise_name || base.exercise,
-        text: v.coach_feedback || base.text,
-        media: v.coach_feedback_media,
-        theirs: v.notes || null,
-        at: v.coach_feedback_at || base.at,
-      });
-      return { ...base, page: ALERT_PAGE.VIDEOS, focus: a.ref_id, source: v ? { table: "video_submissions", id: v.id, col: "feedback_read_at" } : null };
-    }
-    if (a.ref_table === "log_replies") {
-      const l = logs.get(String(a.ref_id));
-      if (l) Object.assign(base, {
-        exercise: l.exercise_name || base.exercise,
-        text: l.coach_reply || base.text,
-        media: l.coach_reply_media,
-        theirs: l.notes || null,
-        at: l.coach_reply_at || base.at,
-      });
-      return { ...base, page: ALERT_PAGE.PROGRAM, source: l ? { table: "logs", id: l.id, col: "coach_reply_read_at" } : null };
-    }
-    if (a.ref_table === "exercise_block") return { ...base, page: a.link_page || ALERT_PAGE.PROGRAM, focus: a.ref_id };
-    return base;
+  const items = [];
+  (vRes.data || []).forEach(v => {
+    if (!(v.coach_feedback || "").trim() && !hasMedia(v.coach_feedback_media)) return;
+    items.push({
+      alert: alertFor("video_submissions", v.id), kind: ALERT_KIND.VIDEO_FEEDBACK,
+      at: v.coach_feedback_at || v.created_at, exercise: v.exercise_name || "",
+      text: v.coach_feedback || "", media: v.coach_feedback_media, theirs: v.notes || null,
+      page: ALERT_PAGE.VIDEOS, focus: v.id, key: "v-" + v.id,
+      source: { table: "video_submissions", id: v.id, col: "feedback_read_at" },
+    });
   });
+  (lRes.data || []).forEach(l => {
+    if (!(l.coach_reply || "").trim() && !hasMedia(l.coach_reply_media)) return;
+    items.push({
+      alert: alertFor("log_replies", l.id), kind: ALERT_KIND.NOTE_REPLY,
+      at: l.coach_reply_at || l.date, exercise: l.exercise_name || "",
+      text: l.coach_reply || "", media: l.coach_reply_media, theirs: l.notes || null,
+      page: ALERT_PAGE.PROGRAM, focus: l.block_id || null, key: "l-" + l.id,
+      source: { table: "logs", id: l.id, col: "coach_reply_read_at" },
+    });
+  });
+  (cRes.data || []).forEach(c => {
+    if (!(c.body || "").trim() && !hasMedia(c.media)) return;
+    items.push({
+      alert: alertFor("exercise_block", c.block_id), kind: ALERT_KIND.EXERCISE_COMMENT,
+      at: c.created_at, exercise: c.exercise_name || "",
+      text: c.body || "", media: c.media, theirs: null,
+      page: ALERT_PAGE.PROGRAM, focus: c.block_id || null, key: "c-" + c.id,
+      source: { table: "exercise_comments", id: c.id, col: "read_at" },
+    });
+  });
+  return items.sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(0, 30);
 }
 
 async function markItemRead(item) {
-  await markAlertRead(item.alert.id);
+  if (item.alert && !item.alert.read_at) await markAlertRead(item.alert.id);
   if (item.source) {
     const { error } = await supabase.from(item.source.table)
       .update({ [item.source.col]: new Date().toISOString() })
@@ -131,7 +137,7 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
     (async () => {
       const all = await loadItems(athleteId);
       const later = new Set(snoozedIds());
-      const fresh = all.filter(i => !later.has(i.alert.id));
+      const fresh = all.filter(i => !later.has(i.key));
       if (!live || !fresh.length) return;
       setItems(fresh); setIdx(0); setOpen(true);
     })();
@@ -140,7 +146,7 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
 
   const close = useCallback(() => setOpen(false), []);
 
-  const later = () => { snooze(items.slice(idx).map(i => i.alert.id)); close(); };
+  const later = () => { snooze(items.slice(idx).map(i => i.key)); close(); };
 
   const gotIt = async () => {
     if (busy) return;
@@ -157,7 +163,7 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
     await markItemRead(item);
     setBusy(false);
     // Anything still unread waits for the next visit instead of re-opening on top of the page.
-    snooze(items.slice(idx + 1).map(i => i.alert.id));
+    snooze(items.slice(idx + 1).map(i => i.key));
     close();
     if (onNavigate && item.page) onNavigate(item.page, item.focus || null);
   };

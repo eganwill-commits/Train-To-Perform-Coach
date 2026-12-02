@@ -38,7 +38,8 @@ import { mediaList } from "../lib/feedbackMedia";
 import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, baselineColumnLabels, sessionDate, sessionDateISO as scheduledSessionISO, defaultDayId } from "../lib/weeks";
 import { fetchAllComments } from "../lib/comments";
 import { fetchCues, cuesForBlock } from "../lib/cues";
-import { buildMovementTopics, latestCoachWord, shortWeek } from "../lib/movementTimeline";
+import { buildMovementTopics, latestCoachWords, shortWeek } from "../lib/movementTimeline";
+import { markFeedbackSeen } from "../lib/feedbackSeen";
 import { MUST_LOG_CATS, NUDGE_CATS, findMissingNumberSessions, mustLogProgress } from "../lib/logging";
 import { fetchDismissals } from "../lib/dismissals";
 import { fetchNoteReads, isNoteUnread, markNoteRead, sharedNote } from "../lib/noteReads";
@@ -348,7 +349,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
           </header>
         )}
         <main className="t2p-main" style={{ flex: 1, padding: isMobile ? "12px 10px" : 32, maxWidth: "100%", overflowX: "hidden" }}>
-          {page === "my-program" && <MyProgram programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={initialProgramId} />}
+          {page === "my-program" && <MyProgram programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={initialProgramId} readOnly={ro} />}
           {page === "my-progress" && <MyProgress logs={logs} programs={programs} isMobile={isMobile} />}
           {page === "my-baselines" && <MyBaselines baselines={baselines} groups={groups} programs={programs} athleteId={athlete.id} updateBaseline={updateBaselineRO} isMobile={isMobile} />}
           {page === "my-logs" && <MyLogs logs={logs} colors={colors} cats={cats} isMobile={isMobile} deleteLog={deleteLogRO} deleteDayLogs={deleteDayLogsRO} />}
@@ -363,7 +364,39 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
 }
 
 
-function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, onFocusDone, initialProgramId }) {
+/*
+  "Coach, last time" in an opened exercise card: every piece of feedback from the last
+  session the coach weighed in on this movement, in full, with photos and clips shown
+  right here. Opening the card is the athlete seeing it, so the unseen pieces are
+  stamped seen (never in the coach's "View as athlete" preview).
+*/
+function MarkSeen({ source }) {
+  useEffect(() => { markFeedbackSeen([source]);
+  }, [source.id]);
+  return null;
+}
+
+function CoachLastTime({ words, when, readOnly }) {
+  const unseenKey = words.items.filter(i => !i.readAt).map(i => i.key).join(",");
+  useEffect(() => {
+    if (readOnly || !unseenKey) return;
+    markFeedbackSeen(words.items.filter(i => !i.readAt).map(i => i.source));
+   
+  }, [unseenKey, readOnly]);
+  return (
+    <div style={{ marginTop: 8, padding: "8px 10px", background: "#EFF6FF", border: "1px solid #BFDBFE", borderLeft: "4px solid #2563EB", borderRadius: 8 }}>
+      <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", textTransform: "uppercase", letterSpacing: 0.5 }}>💬 Coach, last time{when ? ` · ${when}` : ""}</div>
+      {words.items.map((it, i) => (
+        <div key={it.key} style={{ marginTop: i ? 8 : 3, paddingTop: i ? 8 : 0, borderTop: i ? "1px solid #BFDBFE" : "none" }}>
+          {it.text && <div style={{ fontSize: 13.5, color: "#1E3A8A", lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{it.text}</div>}
+          {it.media.length > 0 && <AttachmentDisplay media={it.media} size={96} style={{ marginTop: 6 }} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, onFocusDone, initialProgramId, readOnly }) {
   const [selectedProg, setSelectedProg] = useState(null);
   const [expandedBlock, setExpandedBlock] = useState(null);
   const [aw, setAw] = useState(0);
@@ -1403,9 +1436,12 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                   weekLabel: week.label, dayLabel: day.label,
                   comments: allComments, videos: videoSubs, logs, currentLogId: loggedResult?.id,
                 });
-                return latestCoachWord(earlier);
+                return latestCoachWords(earlier);
               })();
               const coachWordWhen = coachWord ? [shortWeek(coachWord.where), coachWord.at ? new Date(coachWord.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""].filter(Boolean).join(" · ") : "";
+              const coachWordUnseen = coachWord ? coachWord.items.filter(i => !i.readAt) : [];
+              const coachWordPreview = coachWord ? (coachWord.items.map(i => i.text).filter(Boolean).join("\n\n") || "Sent you a photo or clip. Tap to see it.") : "";
+              const coachWordHasMedia = coachWord ? coachWord.items.some(i => i.media.length) : false;
               const clamp = (n) => ({ display: "-webkit-box", WebkitLineClamp: n, WebkitBoxOrient: "vertical", overflow: "hidden" });
               const gh = groupHeader(day.blocks, bi);
               const gTag = groupTag(day.blocks, bi);
@@ -1475,8 +1511,9 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                         )}
                         {!isOpen && coachWord && (
                           <div style={{ marginTop: 4, padding: "5px 8px", background: "#EFF6FF", borderLeft: "3px solid #2563EB", borderRadius: 6 }}>
-                            <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", textTransform: "uppercase", letterSpacing: 0.4 }}>💬 Coach, last time{coachWordWhen ? ` · ${coachWordWhen}` : ""}</div>
-                            <div style={{ fontSize: 12, color: "#1E3A8A", lineHeight: 1.4, marginTop: 1, wordBreak: "break-word", whiteSpace: "pre-wrap", ...clamp(3) }}>{coachWord.text || "Sent you an attachment. Tap to see it."}</div>
+                            <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", textTransform: "uppercase", letterSpacing: 0.4 }}>💬 Coach, last time{coachWordWhen ? ` · ${coachWordWhen}` : ""}{coachWordUnseen.length > 0 && <span style={{ marginLeft: 6, color: "#fff", background: "#DC2626", borderRadius: 999, padding: "0 6px", letterSpacing: 0 }}>NEW</span>}</div>
+                            <div style={{ fontSize: 12, color: "#1E3A8A", lineHeight: 1.4, marginTop: 1, wordBreak: "break-word", whiteSpace: "pre-wrap", ...clamp(3) }}>{coachWordPreview}</div>
+                            {coachWordHasMedia && <div style={{ fontSize: 11, color: "#1E40AF", marginTop: 2, fontWeight: 700 }}>📷 Includes a photo or clip. Tap to see it.</div>}
                           </div>
                         )}
                       </div>
@@ -1510,11 +1547,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                   {isOpen && (
                     <div style={{ padding: "0 8px 10px", borderTop: `1px solid ${cc?.border || "#E4E4E7"}` }}>
                       {coachWord && (
-                        <div style={{ marginTop: 8, padding: "8px 10px", background: "#EFF6FF", border: "1px solid #BFDBFE", borderLeft: "4px solid #2563EB", borderRadius: 8 }}>
-                          <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", textTransform: "uppercase", letterSpacing: 0.5 }}>💬 Coach, last time{coachWordWhen ? ` · ${coachWordWhen}` : ""}</div>
-                          {coachWord.text && <div style={{ fontSize: 13.5, color: "#1E3A8A", lineHeight: 1.5, marginTop: 3, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{coachWord.text}</div>}
-                          {coachWord.hasMedia && <div style={{ fontSize: 11.5, color: "#1E40AF", marginTop: 4, fontWeight: 600 }}>📎 Attachment in the conversation below</div>}
-                        </div>
+                        <CoachLastTime words={coachWord} when={coachWordWhen} readOnly={readOnly} />
                       )}
                       {/* Equipment options — athlete picks what they have today */}
                       {(() => {
@@ -2157,6 +2190,8 @@ function MyVideos({ videoSubs, addVideoSub, deleteVideoSub, athlete, exercises, 
                   <div style={{ fontSize: 11, fontWeight: 700, color: "#16A34A", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Coach Feedback</div>
                   {v.coach_feedback && <div style={{ fontSize: 13, color: "#18181B", whiteSpace: "pre-wrap" }}>{v.coach_feedback}</div>}
                   <AttachmentDisplay media={v.coach_feedback_media} size={88} />
+                  {/* Shown here in full, so it counts as seen. Not in the coach's read-only preview. */}
+                  {deleteVideoSub && !v.feedback_read_at && <MarkSeen source={{ table: "video_submissions", id: v.id, col: "feedback_read_at" }} />}
                 </div>
               )}
               {/* Answer the feedback right here; it also shows on the exercise card. */}

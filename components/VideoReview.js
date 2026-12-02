@@ -4,6 +4,7 @@ import { Card, EmptyState } from "./ui";
 import VideoPlayer, { MediaLink } from "./VideoPlayer";
 import VideoFeedbackModal from "./VideoFeedbackModal";
 import PreviousReview from "./PreviousReview";
+import SeenBadge from "./SeenBadge";
 import { VideoReplies } from "./ExerciseThread";
 import { raiseAlertReplacing, ALERT_KIND, ALERT_PAGE } from "../lib/alerts";
 import { fetchCues } from "../lib/cues";
@@ -450,7 +451,7 @@ export default function VideoReview({ videoSubs, athletes, programs, logs, updat
                   <div style={{ marginTop: 12 }}>
                     {g.state === "reviewed" ? (
                       <div style={{ padding: "8px 12px", background: "#F0FDF4", borderRadius: 6, border: "1px solid #4ADE80" }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: "#16A34A", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 2 }}>✓ Feedback added{multi ? ` · covers all ${g.clips.length} clips` : ""}</div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: "#16A34A", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 2 }}>✓ Feedback added{multi ? ` · covers all ${g.clips.length} clips` : ""} <SeenBadge at={v.feedback_read_at} style={{ marginLeft: 6, textTransform: "none", letterSpacing: 0 }} /></div>
                         <div style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>{v.coach_feedback}</div>
                         <AttachmentDisplay media={v.coach_feedback_media} size={72} />
                         <VideoReplies video={v} clips={g.clips} role="coach" authorName="Coach" />
