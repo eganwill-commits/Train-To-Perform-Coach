@@ -814,7 +814,15 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
       // before the tap is not lost behind the status write.
       (day.blocks || []).forEach(b => flushSave(b, day, weekLabel));
 
-      const freshProg = programs.find(p => p.id === prog.id);
+      /*
+        Read the program from the database right before writing, not from the copy that
+        loaded when the app opened. The status write saves the whole weeks array, so a
+        stale copy silently undid any program change the coach made while the athlete
+        had the app open: tapping Done on Nov 24 wiped the row tempo written that morning.
+      */
+      const { data: dbProg, error: readErr } = await supabase.from("programs").select("id, weeks").eq("id", prog.id).single();
+      if (readErr) throw readErr;
+      const freshProg = dbProg || programs.find(p => p.id === prog.id);
       if (!freshProg) return;
       const updatedWeeks = JSON.parse(JSON.stringify(freshProg.weeks || []));
       const wi = updatedWeeks.findIndex(w => w.label === weekLabel);
