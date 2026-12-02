@@ -12,6 +12,7 @@ import { canExport, exportForReview } from "../lib/media";
 import { AttachmentDisplay } from "./MediaAttachments";
 import { withMedia, mediaSummary, mediaList } from "../lib/feedbackMedia";
 import { explainTempo } from "../lib/tempo";
+import { sameFamily } from "../lib/movementTimeline";
 import { effortText } from "../lib/logging";
 
 /*
@@ -131,10 +132,19 @@ export function findPreviousReview(groups, g, programs, logs) {
     if (o.key === g.key || o.lead.athlete_id !== cur.athlete_id) continue;
     if (String(o.latest.created_at) >= curStart) continue;
     const rx = findPrescription(programs, o.lead);
-    if (!bySlot && curRx && rx && rx.program.id === curRx.program.id && rx.di === curRx.di && rx.bi === curRx.bi && rx.wi < curRx.wi) bySlot = { group: o, rx };
+    const exId = rx?.block?.exerciseId;
+    const rawName = rx?.block?.exerciseName || o.lead.exercise_name;
+    const name = normName(rawName);
+    /*
+      Same slot only counts when it is the same movement. A slot is just a day and block
+      position, and phases reshuffle them: the in-season weeks put Single-Arm DB Row where
+      Front Squat sat in Week 8, so the row review showed front squat feedback as "last
+      time". Progressions keep the slot and a shared name (Counterweight Pistol Squat ->
+      Pistol Squat), which sameFamily still matches.
+    */
+    const sameMovement = (curExId && exId === curExId) || (curName && sameFamily(curName, rawName));
+    if (!bySlot && sameMovement && curRx && rx && rx.program.id === curRx.program.id && rx.di === curRx.di && rx.bi === curRx.bi && rx.wi < curRx.wi) bySlot = { group: o, rx };
     if (!byExercise) {
-      const exId = rx?.block?.exerciseId;
-      const name = normName(rx?.block?.exerciseName || o.lead.exercise_name);
       if ((curExId && exId === curExId) || (curName && name === curName)) byExercise = { group: o, rx };
     }
     if (bySlot) break;
