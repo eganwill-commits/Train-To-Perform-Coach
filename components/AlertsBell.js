@@ -1,4 +1,5 @@
 "use client";
+import SeenBadge, { seenAtFor } from "./SeenBadge";
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabase";
 import { saveNoteReply } from "../lib/noteReplies";
@@ -534,6 +535,7 @@ export default function AlertsBell({ logs, setLogs, videoSubs, setVideoSubs, ath
                     ) : (
                       <>
                         <div style={{ fontSize: 12, color: "#1E3A8A", marginTop: 2, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>You: {item.text}</div>
+                        <div style={{ marginTop: 3 }}><SeenBadge at={seenAtFor(item.kind, item.row)} /></div>
                         <div style={{ display: "flex", gap: 12, marginTop: 4, alignItems: "center" }}>
                           {editSaved === item.key ? (
                             <span style={{ fontSize: 12, fontWeight: 700, color: "#15803D" }}>{"✓"} Updated · {(name || "").split(" ")[0] || "athlete"} notified</span>
