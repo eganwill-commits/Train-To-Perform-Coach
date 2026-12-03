@@ -671,7 +671,26 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
   const [copyMode, setCopyMode] = useState("program");
   const [copyDayIndex, setCopyDayIndex] = useState(0);
   const [copyTargets, setCopyTargets] = useState([]);
-  const [expandedBlock, setExpandedBlock] = useState(null);
+  /*
+    Every exercise card starts collapsed to a one-line headline (category, name, sets x reps
+    @ load) so a day reads at a glance; the arrow opens the full editor. Several can be open
+    at once. A block added with "+ Ex" opens by itself, since it still needs an exercise.
+  */
+  const [openBlocks, setOpenBlocks] = useState(() => new Set());
+  const toggleBlock = (id) => setOpenBlocks(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const openBlock = (id) => setOpenBlocks(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
+  const setDayOpen = (blocks, open) => setOpenBlocks(prev => { const n = new Set(prev); (blocks || []).forEach(b => (open ? n.add(b.id) : n.delete(b.id))); return n; });
+  const knownBlockIds = useRef(null);
+  useEffect(() => {
+    const ids = new Set();
+    (program.weeks || []).forEach(w => (w.days || []).forEach(d => (d.blocks || []).forEach(b => ids.add(b.id))));
+    const prev = knownBlockIds.current;
+    if (prev && prev.programId === program.id) {
+      const added = [...ids].filter(id => !prev.ids.has(id));
+      if (added.length > 0 && added.length <= 2) setOpenBlocks(p => { const n = new Set(p); added.forEach(id => n.add(id)); return n; });
+    }
+    knownBlockIds.current = { programId: program.id, ids };
+  }, [program.weeks, program.id]);
   const [recapSaved, setRecapSaved] = useState(false);
   // Session Library: insert a saved session into this week, or save a day as one.
   const [insertOpen, setInsertOpen] = useState(false);
@@ -754,7 +773,7 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
     setDayGlow(dayLabel);
     const fb = blockId ? { blockId } : focusTarget.logId ? { logId: focusTarget.logId } : null;
     setFocusBlock(fb);
-    if (blockId) setExpandedBlock(blockId);   // phone layout: open the card
+    if (blockId) openBlock(blockId);   // open the card so the coach lands on it
     // Wait for the week to render, then go to the exercise (or the day if none matched).
     const t1 = setTimeout(() => (focusBlockRef.current || focusDayRef.current)?.scrollIntoView({ behavior: "smooth", block: fb ? "center" : "start" }), 260);
     const t2 = setTimeout(() => { setDayGlow(null); if (onFocusClear) onFocusClear(); }, 5000);
@@ -1159,6 +1178,16 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                 </details>
               ); })()}
               {day.blocks.length === 0 && <p style={{ color: "#A1A1AA", fontSize: 13, textAlign: "center", padding: 12 }}>Empty</p>}
+              {day.blocks.length > 1 && (() => {
+                const allOpen = day.blocks.every(b => openBlocks.has(b.id));
+                return (
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+                    <button onClick={() => setDayOpen(day.blocks, !allOpen)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, color: "#71717A", fontFamily: "inherit", padding: "2px 4px" }}>
+                      {allOpen ? "▲ Collapse all" : "▼ Expand all"}
+                    </button>
+                  </div>
+                );
+              })()}
               {(() => {
                 // blockLogMap is built once at day level, above.
                 return day.blocks.map((block, bi) => {
@@ -1194,8 +1223,8 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                     </div>
                   )}
                   <div style={{ background: cardBg, border: `1px solid ${cc?.border || "#E5E7EB"}`, borderRadius: 10, marginBottom: 8, borderLeft: `4px solid ${borderLeftColor}`, overflow: "hidden", opacity: exStatus === "missed" ? 0.6 : 1 }}>
-                    {isMobile ? (() => {
-                      const isOpen = expandedBlock === block.id;
+                    {(() => {
+                      const isOpen = openBlocks.has(block.id);
                       return (
                         <>
                           <div style={{ display: "flex", alignItems: "center", padding: "10px 10px", gap: 6 }}>
@@ -1204,7 +1233,7 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                               <button onClick={() => toggleExerciseStatus(logEntry, "missed", block, day.label)} style={{ width: 22, height: 22, borderRadius: 4, border: exStatus === "missed" ? "2px solid #DC2626" : "1px solid #D4D4D8", background: exStatus === "missed" ? "#DC2626" : "transparent", color: exStatus === "missed" ? "#fff" : "#A1A1AA", fontSize: 11, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }} title="Mark missed">✗</button>
                               <button onClick={() => { if (confirm(`Delete "${getDisplayName(block)}" from ${day.label}? This removes it from the day's program.`)) deleteBlockAndLog(aw, di, bi, block, logEntry); }} style={{ width: 22, height: 22, borderRadius: 4, border: "1px solid #FCA5A5", background: "transparent", color: "#DC2626", fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }} title="Delete from day">🗑</button>
                             </div>
-                            <div onClick={() => setExpandedBlock(isOpen ? null : block.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flex: 1, cursor: "pointer" }}>
+                            <div onClick={() => toggleBlock(block.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flex: 1, cursor: "pointer" }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
                                 <Badge color={cc?.bg || "#999"}>{block.category}</Badge><ProgressTag value={block.progress} />{gTag && <span style={{ fontSize: 9.5, fontWeight: 800, color: (block.groupType || "circuit") === "superset" ? "#6D28D9" : "#C2410C", textTransform: "uppercase", letterSpacing: 0.3, whiteSpace: "nowrap" }}>{gTag}</span>}
                                 <div style={{ minWidth: 0, flex: 1 }}>
@@ -1293,7 +1322,6 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                                 autoOpen={isFocusBlock}
                               />
                               <BlockVideos videos={videosByBlock[block.id]} onOpen={onOpenVideo} />
-                              {block.notes && !expandedBlock && <div style={{ fontSize: 11, color: "#71717A", marginTop: 4, fontStyle: "italic", whiteSpace: "pre-wrap", lineHeight: 1.4, wordBreak: "break-word" }}>{block.notes}</div>}
 
                               {/* Athlete's logged results */}
                               {(() => {
@@ -1316,114 +1344,7 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                           )}
                         </>
                       );
-                    })() : (
-                      /* Desktop: full expanded view */
-                      <div style={{ padding: 10 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 4, minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0, flex: 1 }}>
-                            <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-                              <button onClick={() => toggleExerciseStatus(logEntry, "completed", block, day.label)} style={{ width: 22, height: 22, borderRadius: 4, border: exStatus === "completed" ? "2px solid #16A34A" : "1px solid #D4D4D8", background: exStatus === "completed" ? "#16A34A" : "transparent", color: exStatus === "completed" ? "#fff" : "#A1A1AA", fontSize: 11, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>✓</button>
-                              <button onClick={() => toggleExerciseStatus(logEntry, "missed", block, day.label)} style={{ width: 22, height: 22, borderRadius: 4, border: exStatus === "missed" ? "2px solid #DC2626" : "1px solid #D4D4D8", background: exStatus === "missed" ? "#DC2626" : "transparent", color: exStatus === "missed" ? "#fff" : "#A1A1AA", fontSize: 11, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }} title="Mark missed">✗</button>
-                              <button onClick={() => { if (confirm(`Delete "${getDisplayName(block)}" from ${day.label}? This removes it from the day's program.`)) deleteBlockAndLog(aw, di, bi, block, logEntry); }} style={{ width: 22, height: 22, borderRadius: 4, border: "1px solid #FCA5A5", background: "transparent", color: "#DC2626", fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }} title="Delete from day">🗑</button>
-                            </div>
-                            <Badge color={cc?.bg || "#999"}>{block.category}</Badge><ProgressTag value={block.progress} />{gTag && <span style={{ fontSize: 9.5, fontWeight: 800, color: (block.groupType || "circuit") === "superset" ? "#6D28D9" : "#C2410C", textTransform: "uppercase", letterSpacing: 0.3, whiteSpace: "nowrap" }}>{gTag}</span>}
-                            {blockLogged && <span style={{ width: 8, height: 8, borderRadius: 4, background: "#16A34A", flexShrink: 0 }} title="Athlete logged" />}
-                            <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                              <button onClick={() => !isFirst && moveBlock(aw, di, bi, -1)} style={arrowStyle(isFirst)} disabled={isFirst}>▲</button>
-                              <button onClick={() => !isLast && moveBlock(aw, di, bi, 1)} style={arrowStyle(isLast)} disabled={isLast}>▼</button>
-                            </div>
-                            {videoUrl && (
-                              <MediaLink url={videoUrl} title={displayName} onClick={e => e.stopPropagation()} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#fff", background: "#2563EB", textDecoration: "none", fontWeight: 700, padding: "3px 10px", borderRadius: 999, letterSpacing: 0.3 }}>▶ Video</MediaLink>
-                            )}
-                          </div>
-                          <button onClick={() => removeBlock(aw, di, bi)} style={{ background: "none", border: "none", cursor: "pointer", color: "#A1A1AA", fontSize: 14, marginLeft: "auto", flexShrink: 0 }}>✕</button>
-                        </div>
-                        <div style={{ marginBottom: 4 }}>
-                          <SearchableSelect value={resolvedId} onChange={e => updateBlock(aw, di, bi, "exerciseId", e.target.value)} options={allOptions} groupBy placeholder={getDisplayName(block) || "Select exercise…"} />
-                        </div>
-                        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.1fr)", gap: 4, marginTop: 4 }}>
-                          {[["Sets", "sets", "number"], ["Reps", "reps", "text"], ["Load", "load", "text"]].map(([lb, f, t]) => (
-                            <label key={f} style={{ fontSize: 10, color: "#71717A", minWidth: 0 }}>{lb}<BlurInput type={t} value={block[f]} onSave={v => updateBlock(aw, di, bi, f, v)} placeholder={f === "load" ? "kg / lbs" : ""} style={{ width: "100%", minWidth: 0, padding: "4px 5px", border: "1px solid #E4E4E7", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box" }} /></label>
-                          ))}
-                        </div>
-                        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 4, marginTop: 4 }}>
-                          {[["Tempo", "tempo", "3-1-2-0"], ["Rest(s)", "rest", ""]].map(([lb, f, ph]) => (
-                            <label key={f} style={{ fontSize: 10, color: "#71717A" }}>{lb}<BlurInput value={block[f]} onSave={v => updateBlock(aw, di, bi, f, v)} placeholder={ph} style={{ width: "100%", padding: "4px 5px", border: "1px solid #E4E4E7", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box" }} /></label>
-                          ))}
-                        </div>
-                        <label style={{ fontSize: 10, color: "#71717A", display: "block", marginTop: 4 }}>Notes
-                          <BlurInput value={block.notes || ""} onSave={v => updateBlock(aw, di, bi, "notes", v)} placeholder="Coaching cues, modifications…" multiline style={{ width: "100%", padding: "4px 5px", border: "1px solid #E4E4E7", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box", minHeight: block.notes && block.notes.length > 60 ? 60 : undefined }} />
-                        </label>
-                        <VideoCueNote cues={cuesForBlock(videoCues, block, block.exerciseName)} />
-<label style={{ fontSize: 10, color: "#1E40AF", display: "block", marginTop: 4, fontWeight: 600 }}>Athlete cue — the 1–2 lines they see first
-                                <BlurInput value={block.cue || ""} onSave={v => updateBlock(aw, di, bi, "cue", v)} placeholder="e.g. Brace, sit between the heels, drive the floor away." multiline style={{ width: "100%", padding: "6px 5px", border: "1px solid #BFDBFE", borderRadius: 6, fontSize: 14, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box", background: "#F8FAFF" }} />
-                              </label>
-                              <div style={{ display: "flex", gap: 6, marginTop: 4, alignItems: "flex-end", flexWrap: "wrap" }}>
-                                <label style={{ fontSize: 10, color: "#1E40AF", fontWeight: 600 }}>New / Prog
-                                  <select value={block.progress || ""} onChange={e => updateBlock(aw, di, bi, "progress", e.target.value)} style={{ display: "block", padding: "5px 6px", border: "1px solid #93C5FD", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, background: "#fff" }}>
-                                    {PROGRESS_TYPES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                                  </select>
-                                </label>
-                                <label style={{ fontSize: 10, color: "#9A3412", fontWeight: 600 }}>Grouping
-                                  <select value={block.groupType || ""} onChange={e => updateBlock(aw, di, bi, "groupType", e.target.value)} style={{ display: "block", padding: "5px 6px", border: "1px solid #FDBA74", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, background: "#fff" }}>
-                                    {GROUP_TYPES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                                  </select>
-                                </label>
-                                {block.groupType && (
-                                  <label style={{ fontSize: 10, color: "#9A3412", fontWeight: 600 }}>Group name (same name on neighbouring blocks = one group)
-                                    <BlurInput value={block.group || ""} onSave={v => updateBlock(aw, di, bi, "group", v)} placeholder="e.g. warm-up, A1" style={{ display: "block", width: 160, padding: "5px 6px", border: "1px solid #FDBA74", borderRadius: 6, fontSize: 13, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box" }} />
-                                  </label>
-                                )}
-                              </div>
-                              <label style={{ fontSize: 10, color: "#92400E", display: "block", marginTop: 4, fontWeight: 600 }}>Coach-only note — hidden in the athlete app
-                                <BlurInput value={block.coachNote || ""} onSave={v => updateBlock(aw, di, bi, "coachNote", v)} placeholder="Rack plan, groupings, reminders to yourself…" multiline style={{ width: "100%", padding: "6px 5px", border: "1px solid #FDE68A", borderRadius: 6, fontSize: 14, fontFamily: "inherit", marginTop: 1, boxSizing: "border-box", background: "#FFFBEB" }} />
-                              </label>
-                              <VariantHint ex={resolvedEx} />
-                              <ExerciseVideoControl libraryEx={resolvedEx || (block.exerciseName ? exercises.find(e => e.name === block.exerciseName) : null)} exerciseName={displayName} category={block.category} exercises={exercises} updateExercise={updateExercise} addExercise={addExercise} compact={isMobile} />
-                        {/* Ask the athlete about this exercise. Anchored to the block, so the
-                            question and the answer arrive with their context attached. */}
-                        <ExerciseThread
-                          athleteId={program.athlete_id}
-                          programId={program.id}
-                          weekLabel={week.label}
-                          dayLabel={day.label}
-                          dayId={day.id}
-                          blockId={block.id}
-                          exerciseName={getDisplayName(block)}
-                          role="coach"
-                          authorName="Coach"
-                          compact
-                          names={[block.exerciseName].filter(Boolean)}
-                                relatedNames={cuesForBlock(videoCues, block, getDisplayName(block)).flatMap(c => c.exercise_names || [])}
-                          comments={allComments}
-                          videos={videoSubs}
-                          logs={logs}
-                          currentLogId={blockLogMap[block.id]?.id}
-                          onChanged={reloadComments}
-                          autoOpen={isFocusBlock}
-                        />
-                        <BlockVideos videos={videosByBlock[block.id]} onOpen={onOpenVideo} />
-
-                        {/* Athlete's logged results */}
-                        {(() => {
-                          const ml = blockLogMap[block.id];
-                          if (!ml) return null;
-                          return (
-                            <div style={{ marginTop: 8, padding: "8px 10px", background: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0" }}>
-                              <div style={{ fontSize: 10, fontWeight: 700, color: "#16A34A", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 }}>Athlete's Results</div>
-                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 6 }}>
-                                <div><div style={{ fontSize: 9, color: "#71717A" }}>Sets</div><div style={{ fontSize: 14, fontWeight: 700 }}>{ml.sets || "—"}</div></div>
-                                <div><div style={{ fontSize: 9, color: "#71717A" }}>Reps</div><div style={{ fontSize: 14, fontWeight: 700 }}>{ml.reps || "—"}</div></div>
-                                <div><div style={{ fontSize: 9, color: "#71717A" }}>Load</div><div style={{ fontSize: 14, fontWeight: 700 }}>{ml.load || "—"}</div></div>
-                                <div><div style={{ fontSize: 9, color: "#71717A" }}>{effortOf(ml).label}</div><div style={{ fontSize: 14, fontWeight: 700 }}>{effortOf(ml).value || "—"}</div></div>
-                              </div>
-                              <AthleteNoteWithReply ml={ml} athleteFirst={(ath?.name || "Athlete").split(" ")[0]} busy={replyingTo === ml.id} onReply={() => setReplyFor(ml)} />
-
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    )}
+                    })()}
                   </div>
                   </div>
                 );
