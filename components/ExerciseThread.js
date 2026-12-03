@@ -109,7 +109,7 @@ function Composer({ athleteId, role, placeholder, onSend, onCancel, autoFocus, c
   );
 }
 
-function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend, compact, cardName }) {
+function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend, compact, cardName, focused }) {
   const coach = role === COMMENT_ROLE.COACH;
   const you = (r) => r === role;
   const nameOf = (c) => you(c.author_role) ? "You" : (c.author_name || (c.author_role === COMMENT_ROLE.COACH ? "Coach" : "Athlete"));
@@ -125,8 +125,16 @@ function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend,
   const fb = v && ((v.coach_feedback || "").trim() || mediaList(v.coach_feedback_media).length);
   const cr = l && ((l.coach_reply || "").trim() || mediaList(l.coach_reply_media).length);
 
+  // Landing from a notification: scroll to this note and ring it.
+  const el = useRef(null);
+  useEffect(() => {
+    if (!focused) return;
+    const t1 = setTimeout(() => el.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 350);
+    return () => clearTimeout(t1);
+  }, [focused]);
+
   return (
-    <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 10, background: "#fff", border: "1px solid #E4E4E7" }}>
+    <div ref={el} style={{ marginTop: 8, padding: "8px 10px", borderRadius: 10, background: "#fff", border: focused ? "2px solid #2563EB" : "1px solid #E4E4E7", boxShadow: focused ? "0 0 0 4px rgba(37,99,235,.15)" : undefined, scrollMarginTop: 80 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <span style={{ fontSize: 11, fontWeight: 800, color: "#18181B", letterSpacing: 0.2 }}>{head.icon} {head.label}</span>
         {where && (
@@ -150,7 +158,7 @@ function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend,
         <Bubble key={"q" + c.id} who={coach ? (c.athlete_name || "Athlete") : "You"} at={when(c.created_at)} tone="athlete"><Text>{c.notes}</Text></Bubble>
       ))}
       {v && (fb ? (
-        <Bubble who={coach ? "Your feedback" : "Coach feedback"} tone="feedback">
+        <Bubble who={coach ? "Your film review" : "Film review feedback"} tone="feedback">
           <Text>{v.coach_feedback}</Text>
           <AttachmentDisplay media={v.coach_feedback_media} size={compact ? 64 : 80} style={{ marginTop: 4 }} />
         </Bubble>
@@ -164,7 +172,7 @@ function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend,
         <Bubble who={coach ? (l.athlete_name || "Athlete") : "You"} at={when(l.logged_at)} tone="athlete"><Text>{l.notes}</Text></Bubble>
       )}
       {l && cr && (
-        <Bubble who={coach ? "You" : "Coach"} at={when(l.coach_reply_at)} tone="coach">
+        <Bubble who={coach ? "You" : "Coach's response to your note"} at={when(l.coach_reply_at)} tone="coach">
           <Text>{l.coach_reply}</Text>
           <AttachmentDisplay media={l.coach_reply_media} size={compact ? 64 : 80} style={{ marginTop: 4 }} />
         </Bubble>
@@ -197,7 +205,7 @@ function Topic({ t, role, athleteId, here, replyOpen, onReply, onCancel, onSend,
 
 function ExerciseThreadInner({
   athleteId, programId, weekLabel, dayLabel, dayId, blockId, exerciseName,
-  names, relatedNames, role, authorName, compact, autoOpen,
+  names, relatedNames, role, authorName, compact, autoOpen, focusTopicKey,
   // Every comment, video and log for this athlete, already loaded by the parent in one
   // query each. The thread picks out this movement's share; fifty cards on a week must
   // not mean fifty round trips.
@@ -223,6 +231,8 @@ function ExerciseThreadInner({
   const [asking, setAsking] = useState(false);
   useEffect(() => { if (autoOpen) setOpen(true); }, [autoOpen]);
   useEffect(() => { if (current.length > 0 || unread > 0) setOpen(true); }, [current.length, unread]);
+  const focusInEarlier = !!focusTopicKey && earlier.some(t => t.key === focusTopicKey);
+  useEffect(() => { if (focusInEarlier) setShowEarlier(true); }, [focusInEarlier]);
   useEffect(() => { if (unreadEarlier.length > 0) setShowEarlier(true); }, [unreadEarlier.length]);
 
   // Opening is what marks the other side's messages read - only the ones on screen.
@@ -289,7 +299,7 @@ function ExerciseThreadInner({
       {open && (
         <div>
           {current.map(t => (
-            <Topic key={t.key} t={t} role={role} athleteId={athleteId} here compact={compact} cardName={exerciseName}
+            <Topic key={t.key} t={t} focused={t.key === focusTopicKey} role={role} athleteId={athleteId} here compact={compact} cardName={exerciseName}
               replyOpen={replyTo === t.key}
               onReply={() => { setReplyTo(t.key); setAsking(false); }}
               onCancel={() => setReplyTo(null)}
@@ -322,7 +332,7 @@ function ExerciseThreadInner({
                 {unreadEarlier.length > 0 && <span style={{ marginLeft: 6, background: "#DC2626", color: "#fff", fontSize: 9, borderRadius: 9, padding: "1px 6px" }}>{unreadEarlier.length} new</span>}
               </button>
               {showEarlier && earlier.map(t => (
-                <Topic key={t.key} t={t} role={role} athleteId={athleteId} here={false} compact={compact} cardName={exerciseName}
+                <Topic key={t.key} t={t} focused={t.key === focusTopicKey} role={role} athleteId={athleteId} here={false} compact={compact} cardName={exerciseName}
                   replyOpen={replyTo === t.key}
                   onReply={() => { setReplyTo(t.key); setAsking(false); }}
                   onCancel={() => setReplyTo(null)}

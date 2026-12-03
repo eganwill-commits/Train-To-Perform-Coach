@@ -31,6 +31,7 @@ const localDateISO = () => {
 };
 
 import AthleteAlertsBell from "./AthleteAlertsBell";
+import { blockIdForLog, logIdFromFocus } from "../lib/alertTarget";
 import CoachFeedbackPopup from "./CoachFeedbackPopup";
 import ExerciseThread, { VideoReplies } from "./ExerciseThread";
 import { AttachmentDisplay } from "./MediaAttachments";
@@ -282,6 +283,17 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
     navigator.serviceWorker?.addEventListener?.("message", onMsg);
     return () => navigator.serviceWorker?.removeEventListener?.("message", onMsg);
   }, []);
+  /*
+    "log:<id>" lands on the program card that note was written on. If that card is no
+    longer in a program, it opens the saved workout instead, note and reply included.
+  */
+  const focusLogId = logIdFromFocus(focusRef);
+  const focusLog = focusLogId ? logs.find(l => String(l.id) === focusLogId) : null;
+  const focusLogBlock = focusLog ? blockIdForLog(focusLog, programs) : null;
+  const programFocus = focusLogId ? focusLogBlock : focusRef;
+  useEffect(() => {
+    if (loaded && page === "my-program" && focusLog && !focusLogBlock) setPage("my-logs");
+  }, [loaded, page, focusLog, focusLogBlock]);
   const toastNav = (targetPage) => { setPage(targetPage === "messages" ? "messages" : "my-program"); if (isMobile) setNavOpen(false); };
   // Coach preview is read-only: neutralize every write so nothing is saved
   const ro = !!readOnly;
@@ -349,10 +361,10 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
           </header>
         )}
         <main className="t2p-main" style={{ flex: 1, padding: isMobile ? "12px 10px" : 32, maxWidth: "100%", overflowX: "hidden" }}>
-          {page === "my-program" && <MyProgram programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={initialProgramId} readOnly={ro} />}
+          {page === "my-program" && <MyProgram programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={programFocus} focusLogId={focusLogId} onFocusDone={clearFocus} initialProgramId={initialProgramId} readOnly={ro} />}
           {page === "my-progress" && <MyProgress logs={logs} programs={programs} isMobile={isMobile} />}
           {page === "my-baselines" && <MyBaselines baselines={baselines} groups={groups} programs={programs} athleteId={athlete.id} updateBaseline={updateBaselineRO} isMobile={isMobile} />}
-          {page === "my-logs" && <MyLogs logs={logs} colors={colors} cats={cats} isMobile={isMobile} deleteLog={deleteLogRO} deleteDayLogs={deleteDayLogsRO} />}
+          {page === "my-logs" && <MyLogs logs={logs} colors={colors} cats={cats} isMobile={isMobile} deleteLog={deleteLogRO} deleteDayLogs={deleteDayLogsRO} focusLogId={focusLogId} onFocusDone={clearFocus} />}
           {page === "timers" && <Timers role="athlete" athlete={athlete} exercises={exercises} isMobile={isMobile} readOnly={ro} />}
           {page === "my-videos" && <MyVideos videoSubs={videoSubs} addVideoSub={addVideoSubRO} deleteVideoSub={deleteVideoSubRO} athlete={athlete} exercises={exercises} cats={cats} colors={colors} isMobile={isMobile} focusId={focusRef} onFocusDone={clearFocus} />}
           {page === "messages" && (ro ? <div style={{ padding: 24, color: "#71717A", fontSize: 14 }}>Messaging is disabled in coach preview.</div> : <Messages currentUserId={athlete.id} currentUserName={athlete.name} isMobile={isMobile} />)}
@@ -396,7 +408,7 @@ function CoachLastTime({ words, when, readOnly }) {
   );
 }
 
-function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, onFocusDone, initialProgramId, readOnly }) {
+function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, focusLogId, onFocusDone, initialProgramId, readOnly }) {
   const [selectedProg, setSelectedProg] = useState(null);
   const [expandedBlock, setExpandedBlock] = useState(null);
   const [aw, setAw] = useState(0);
@@ -599,10 +611,11 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
     setAw(wi);
     setExpandedBlock(focusBlockId);
     setBlockGlow(focusBlockId);
-    const t1 = setTimeout(() => focusBlockRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 250);
+    // With a note to land on, the conversation scrolls itself to that note instead.
+    const t1 = setTimeout(() => { if (!focusLogId) focusBlockRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, 250);
     const t2 = setTimeout(() => { setBlockGlow(null); if (onFocusDone) onFocusDone(); }, 6000);
     return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [focusBlockId, prog, onFocusDone]);
+  }, [focusBlockId, focusLogId, prog, onFocusDone]);
 
   // Equipment room. The DAY-level choice is the primary control: one pick covers every
   // exercise in that session, because an athlete who is travelling is in that room all day.
@@ -1721,6 +1734,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                           authorName={athlete.name}
                           compact
                           autoOpen={focusBlockId === block.id}
+                          focusTopicKey={focusBlockId === block.id && focusLogId ? "log-" + focusLogId : null}
                           names={[block.exerciseName, getSubstitution(block, day.id)].filter(Boolean)}
                           relatedNames={cuesForBlock(cues, block, getDisplayName(block, day.id)).flatMap(c => c.exercise_names || [])}
                           comments={allComments}
@@ -1914,9 +1928,21 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
   );
 }
 
-function MyLogs({ logs, colors, cats, isMobile, deleteLog, deleteDayLogs }) {
+function MyLogs({ logs, colors, cats, isMobile, deleteLog, deleteDayLogs, focusLogId, onFocusDone }) {
   const [expandedDay, setExpandedDay] = useState(null);
   const [expandedExercise, setExpandedExercise] = useState(null);
+  // Landing from a response to a note: open that workout and that exercise.
+  const [focusId, setFocusId] = useState(null);
+  const focusEl = useRef(null);
+  useEffect(() => {
+    const l = focusLogId && logs.find(x => String(x.id) === focusLogId);
+    if (!l) return;
+    setFocusId(l.id);
+    setExpandedDay(`${l.date}-${l.day_label || ""}`);
+    setExpandedExercise(l.id);
+    const t = setTimeout(() => { focusEl.current?.scrollIntoView({ behavior: "smooth", block: "center" }); if (onFocusDone) onFocusDone(); }, 300);
+    return () => clearTimeout(t);
+  }, [focusLogId]);
 
   const formatDate = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
@@ -1936,7 +1962,7 @@ function MyLogs({ logs, colors, cats, isMobile, deleteLog, deleteDayLogs }) {
     day.entries.sort((a, b) => new Date(b.logged_at || b.date) - new Date(a.logged_at || a.date));
     day.entries.forEach(l => {
       const norm = (l.exercise_name || "").toLowerCase().replace(/[-–—]/g, " ").replace(/\s+/g, " ").trim();
-      if (!seen[norm]) { seen[norm] = true; deduped.push(l); }
+      if (!seen[norm] || l.id === focusId) { seen[norm] = true; deduped.push(l); }
     });
     day.entries = deduped;
   });
@@ -1987,7 +2013,7 @@ function MyLogs({ logs, colors, cats, isMobile, deleteLog, deleteDayLogs }) {
                           {day.entries.filter(e => e.category === cat).map(l => {
                             const isExOpen = expandedExercise === l.id;
                             return (
-                              <div key={l.id} style={{ marginBottom: 2 }}>
+                              <div key={l.id} ref={l.id === focusId ? focusEl : undefined} style={{ marginBottom: 2, scrollMarginTop: 80 }}>
                                 <div
                                   onClick={(e) => { e.stopPropagation(); setExpandedExercise(isExOpen ? null : l.id); }}
                                   style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0 6px 12px", borderBottom: "1px solid #F4F4F5", gap: 8, cursor: "pointer" }}
@@ -2030,6 +2056,13 @@ function MyLogs({ logs, colors, cats, isMobile, deleteLog, deleteDayLogs }) {
                                         <div style={{ fontSize: 13, color: "#18181B", whiteSpace: "pre-wrap", lineHeight: 1.4 }}>{l.notes}</div>
                                       </div>
                                     )}
+                                    {(l.coach_reply || mediaList(l.coach_reply_media).length > 0) && (
+                                      <div style={{ padding: "8px 10px", background: "#EFF6FF", borderRadius: 6, border: "1px solid #BFDBFE", marginBottom: 6 }}>
+                                        <div style={{ fontSize: 10, fontWeight: 700, color: "#1E40AF", textTransform: "uppercase", marginBottom: 2 }}>Coach&apos;s response to your note</div>
+                                        {l.coach_reply && <div style={{ fontSize: 13, color: "#18181B", whiteSpace: "pre-wrap", lineHeight: 1.4 }}>{l.coach_reply}</div>}
+                                        <AttachmentDisplay media={l.coach_reply_media} size={64} />
+                                      </div>
+                                    )}
                                     <div style={{ fontSize: 11, color: "#A1A1AA" }}>{formatDate(l.date)} · {l.category}</div>
                                   </div>
                                 )}
@@ -2065,8 +2098,8 @@ function MyVideos({ videoSubs, addVideoSub, deleteVideoSub, athlete, exercises, 
     if (!focusId) return;
     setGlow(focusId);
     const t1 = setTimeout(() => {
-      focusRefEl.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 60);
+      focusRefEl.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 200);
     const t2 = setTimeout(() => { setGlow(null); if (onFocusDone) onFocusDone(); }, 4000);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [focusId, onFocusDone]);

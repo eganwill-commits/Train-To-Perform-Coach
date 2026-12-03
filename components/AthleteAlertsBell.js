@@ -1,4 +1,5 @@
 "use client";
+import { alertTarget, KIND_LABEL, KIND_ACTION } from "../lib/alertTarget";
 import { useState, useEffect, useRef, useCallback, Component } from "react";
 import { supabase } from "../lib/supabase";
 import { markAlertRead, markAllAlertsRead } from "../lib/alerts";
@@ -112,12 +113,8 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
 
   const items = [
     ...alerts.map(a => ({
-      key: `a-${a.id}`, id: a.id, source: "alert", kind: a.kind,
+      key: `a-${a.id}`, id: a.id, source: "alert", kind: a.kind, alert: a,
       title: a.title, body: a.body, at: a.created_at, page: a.link_page,
-      // The exact row the alert is about, so the page can scroll straight to it
-      // instead of dropping the athlete on a list to hunt through.
-      // Videos focus a submission; exercise comments focus a block in the program.
-      focus: (a.ref_table === "video_submissions" || a.ref_table === "exercise_block") ? a.ref_id : null,
     })),
     ...msgs.map(m => ({
       key: `m-${m.id}`, id: m.id, source: "message", kind: "message",
@@ -136,7 +133,9 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
     }
     // Messages are marked read by the Messages page itself when it opens the thread.
     setOpen(false);
-    if (onNavigate && item.page) onNavigate(item.page, item.focus || null);
+    // Straight to the video or the note it answers, not a list to hunt through.
+    const to = item.alert ? await alertTarget(item.alert) : { page: item.page, focus: null };
+    if (onNavigate && to.page) onNavigate(to.page, to.focus);
   };
 
   const markAll = async () => {
@@ -191,6 +190,7 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
                     {ICON[item.kind] || "\u{1F514}"}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "inline-block", fontSize: 10, fontWeight: 800, letterSpacing: 0.5, textTransform: "uppercase", color: "#fff", background: tint.fg, borderRadius: 4, padding: "2px 7px", marginBottom: 4 }}>{KIND_LABEL[item.kind] || "Notification"}</div>
                     <div style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap" }}>
                       <span style={{ fontWeight: 700, fontSize: 14, wordBreak: "break-word" }}>{item.title}</span>
                       <span style={{ fontSize: 11, color: "#A1A1AA" }}>{timeAgo(item.at)}</span>
@@ -198,7 +198,7 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
                     {item.body && (
                       <div style={{ fontSize: 13, color: "#52525B", marginTop: 2, wordBreak: "break-word" }}>{item.body}</div>
                     )}
-                    <div style={{ fontSize: 11, color: "#2563EB", fontWeight: 600, marginTop: 3 }}>View {"→"}</div>
+                    <div style={{ fontSize: 11, color: "#2563EB", fontWeight: 600, marginTop: 3 }}>{KIND_ACTION[item.kind] || "View"} {"→"}</div>
                   </div>
                 </div>
               );

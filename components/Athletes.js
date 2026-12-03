@@ -121,7 +121,7 @@ export default function Athletes({ athletes, programs, addAthlete, updateAthlete
     const alert_ = await raiseAlertReplacing({
       athleteId: v.athlete_id,
       kind: ALERT_KIND.VIDEO_FEEDBACK,
-      title: `Coach feedback on your ${v.exercise_name || "video"}`,
+      title: `Film Review Feedback: ${v.exercise_name || "your video"}`,
       body: fb || `Sent ${mediaSummary(media)}`,
       refTable: "video_submissions",
       refId: v.id,

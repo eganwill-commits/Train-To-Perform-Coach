@@ -1,4 +1,5 @@
 "use client";
+import { KIND_LABEL, KIND_ACTION, logFocus, commentTarget } from "../lib/alertTarget";
 import { useState, useEffect, useCallback, Component } from "react";
 import { supabase } from "../lib/supabase";
 import { markAlertRead, ALERT_KIND, ALERT_PAGE } from "../lib/alerts";
@@ -28,12 +29,6 @@ import { AttachmentDisplay } from "./MediaAttachments";
 
 const FEEDBACK_KINDS = [ALERT_KIND.VIDEO_FEEDBACK, ALERT_KIND.NOTE_REPLY, ALERT_KIND.EXERCISE_COMMENT];
 const SNOOZE_KEY = "t2p-feedback-popup-later";
-
-const LABEL = {
-  [ALERT_KIND.VIDEO_FEEDBACK]: "Video feedback",
-  [ALERT_KIND.NOTE_REPLY]: "Reply to your note",
-  [ALERT_KIND.EXERCISE_COMMENT]: "Reply on your exercise",
-};
 
 function snoozedIds() {
   try { return JSON.parse(sessionStorage.getItem(SNOOZE_KEY) || "[]"); } catch { return []; }
@@ -96,7 +91,7 @@ async function loadItems(athleteId) {
       alert: alertFor("log_replies", l.id), kind: ALERT_KIND.NOTE_REPLY,
       at: l.coach_reply_at || l.date, exercise: l.exercise_name || "",
       text: l.coach_reply || "", media: l.coach_reply_media, theirs: l.notes || null,
-      page: ALERT_PAGE.PROGRAM, focus: l.block_id || null, key: "l-" + l.id,
+      page: ALERT_PAGE.PROGRAM, focus: logFocus(l.id), key: "l-" + l.id,
       source: { table: "logs", id: l.id, col: "coach_reply_read_at" },
     });
   });
@@ -106,7 +101,7 @@ async function loadItems(athleteId) {
       alert: alertFor("exercise_block", c.block_id), kind: ALERT_KIND.EXERCISE_COMMENT,
       at: c.created_at, exercise: c.exercise_name || "",
       text: c.body || "", media: c.media, theirs: null,
-      page: ALERT_PAGE.PROGRAM, focus: c.block_id || null, key: "c-" + c.id,
+      ...commentTarget(c), key: "c-" + c.id,
       source: { table: "exercise_comments", id: c.id, col: "read_at" },
     });
   });
@@ -179,7 +174,7 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
   const item = items[idx];
   const total = items.length;
   const isVideo = item.kind === ALERT_KIND.VIDEO_FEEDBACK;
-  const viewLabel = isVideo ? "See my video" : "Open in program";
+  const viewLabel = KIND_ACTION[item.kind] || "Open";
 
   return (
     <div
@@ -207,8 +202,8 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
         {/* Body */}
         <div style={{ padding: "18px 20px 6px", overflowY: "auto", WebkitOverflowScrolling: "touch", flex: 1 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ background: isVideo ? "#F0FDF4" : "#EFF6FF", color: isVideo ? "#16A34A" : "#1E40AF", fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, padding: "3px 9px", borderRadius: 999 }}>
-              {isVideo ? "\u{1F3A5} " : "\u{1F4AC} "}{LABEL[item.kind] || "Feedback"}
+            <span style={{ background: isVideo ? "#16A34A" : "#1E40AF", color: "#fff", fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, padding: "3px 9px", borderRadius: 999 }}>
+              {isVideo ? "\u{1F3A5} " : "\u{1F4AC} "}{KIND_LABEL[item.kind] || "Feedback"}
             </span>
             <span style={{ fontSize: 12, color: "#A1A1AA" }}>{when(item.at)}</span>
           </div>
@@ -216,13 +211,13 @@ function CoachFeedbackPopupInner({ athlete, isMobile, onNavigate, readOnly }) {
 
           {item.theirs && (
             <div style={{ marginTop: 12, padding: "8px 12px", background: "#F4F4F5", borderRadius: 8, fontSize: 13, color: "#52525B" }}>
-              <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: "#A1A1AA", marginBottom: 2 }}>You wrote</div>
+              <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: "#A1A1AA", marginBottom: 2 }}>{isVideo ? "Your note with the video" : "Your note"}</div>
               <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{item.theirs}</div>
             </div>
           )}
 
           <div style={{ marginTop: 12, paddingLeft: 12, borderLeft: "3px solid #DC2626" }}>
-            <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: "#DC2626", marginBottom: 4 }}>Coach</div>
+            <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: "#DC2626", marginBottom: 4 }}>{isVideo ? "Coach's film review" : "Coach's response"}</div>
             <div style={{ fontSize: 15, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{item.text}</div>
             <AttachmentDisplay media={item.media} />
           </div>
