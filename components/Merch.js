@@ -16,7 +16,7 @@ import { Btn, Card, BlurInput } from "./ui";
 const money = (n) => (n == null || n === "" ? "—" : `$${Number(n).toFixed(2)}`);
 const STATUS = [
   { value: "new", label: "New", color: "#F97316" },
-  { value: "ordered", label: "Ordered on Custom Ink", color: "#2563EB" },
+  { value: "ordered", label: "Ordered from supplier", color: "#2563EB" },
   { value: "shipped", label: "Shipped", color: "#16A34A" },
   { value: "cancelled", label: "Cancelled", color: "#71717A" },
 ];
@@ -106,7 +106,7 @@ function Products({ isMobile }) {
                   <BlurInput value={r.name} onSave={v => v.trim() && save(r.id, { name: v.trim() })} style={{ fontWeight: 700, fontSize: 14, border: "1px solid transparent", borderRadius: 6, padding: "2px 4px", width: "100%", fontFamily: "inherit" }} />
                   <div style={{ fontSize: 12, color: "#71717A", padding: "0 4px" }}>{r.style} · {r.color}</div>
                   <div style={{ fontSize: 11, color: "#A1A1AA", padding: "0 4px" }}>
-                    {r.sizes?.join(" ")} · <a href={`https://www.customink.com/lab?cid=${r.customink_cid}`} target="_blank" rel="noreferrer" style={{ color: "#A1A1AA" }}>Custom Ink design ↗</a>
+                    {r.sizes?.join(" ")}{r.customink_cid ? <> · <a href={`https://www.customink.com/lab?cid=${r.customink_cid}`} target="_blank" rel="noreferrer" style={{ color: "#A1A1AA" }}>Custom Ink design ↗</a></> : r.brand ? ` · ${r.brand}` : ""}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
@@ -149,7 +149,7 @@ function Orders({ isMobile }) {
     try {
       const [{ orders }, { data: prods }] = await Promise.all([
         authFetch("/api/shop/orders"),
-        supabase.from("merch_products").select("id, customink_cid, name"),
+        supabase.from("merch_products").select("id, customink_cid, name, brand"),
       ]);
       setOrders(orders);
       setCids(Object.fromEntries((prods || []).map(p => [p.id, p])));
@@ -182,16 +182,16 @@ function Orders({ isMobile }) {
       {err && <Card style={{ marginBottom: 14, padding: 14, background: "#FEF2F2", borderColor: "#FECACA", fontSize: 13 }}>{err}</Card>}
       {toOrder.length > 0 && (
         <Card style={{ marginBottom: 14, padding: 14 }}>
-          <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>To order on Custom Ink</h3>
+          <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>To order from suppliers</h3>
           <div style={{ display: "grid", gap: 4, fontSize: 13 }}>
             {toOrder.map(t => (
               <div key={`${t.id}${t.size}`}>
                 <b>{t.qty}×</b> {cids[t.id]?.name || t.id}{t.size && t.size !== "One Size" ? ` — ${t.size}` : ""}{" "}
-                {cids[t.id]?.customink_cid && <a href={`https://www.customink.com/lab?cid=${cids[t.id].customink_cid}`} target="_blank" rel="noreferrer" style={{ color: "#F97316", fontSize: 12 }}>open design ↗</a>}
+                {cids[t.id]?.customink_cid ? <a href={`https://www.customink.com/lab?cid=${cids[t.id].customink_cid}`} target="_blank" rel="noreferrer" style={{ color: "#F97316", fontSize: 12 }}>open design ↗</a> : cids[t.id]?.brand ? <span style={{ color: "#71717A", fontSize: 12 }}>({cids[t.id].brand})</span> : null}
               </div>
             ))}
           </div>
-          <p style={{ fontSize: 12, color: "#71717A", margin: "8px 0 0" }}>Mark those orders "Ordered on Custom Ink" once you've placed it.</p>
+          <p style={{ fontSize: 12, color: "#71717A", margin: "8px 0 0" }}>Mark those orders "Ordered from supplier" once you've placed them.</p>
         </Card>
       )}
       <div style={{ display: "flex", gap: 6, marginBottom: 12, alignItems: "center" }}>
