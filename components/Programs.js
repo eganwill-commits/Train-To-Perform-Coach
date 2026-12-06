@@ -106,26 +106,11 @@ function DeliveryToggle({ value, onChange, counts, small }) {
   Archive: programs that are over. archived_at is set, nothing is deleted; logs, notes
   and videos stay attached. The Programs list shows Active by default; the Archived view
   keeps finished programs one tap away for reference and can restore any of them.
+  The list shows active programs with the In Person / Remote toggle; Archived is a folder
+  card underneath that opens into its own In Person / Remote view.
 */
 const isArchived = (p) => !!(p && p.archived_at);
 const archiveBtnStyle = { background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "4px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600, whiteSpace: "nowrap" };
-
-function ArchiveToggle({ value, onChange, counts }) {
-  const opts = [["active", "Active"], ["archived", "Archived"]];
-  return (
-    <div role="tablist" aria-label="Archive" style={{ display: "inline-flex", gap: 3, background: "#F4F4F5", borderRadius: 8, padding: 3 }}>
-      {opts.map(([id, label]) => {
-        const active = value === id;
-        return (
-          <button key={id} role="tab" aria-selected={active} onClick={(e) => { e.stopPropagation(); onChange(id); }}
-            style={{ padding: "7px 16px", borderRadius: 6, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700, background: active ? "#fff" : "transparent", color: active ? "#18181B" : "#71717A", boxShadow: active ? "0 1px 3px rgba(0,0,0,.12)" : "none" }}>
-            {label}<span style={{ marginLeft: 6, fontWeight: 600, color: active ? "#18181B" : "#A1A1AA" }}>{counts[id] || 0}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function Programs({ programs, addProgram, updateProgram, deleteProgram, athletes, exercises, updateExercise, addExercise, cats, colors, isMobile, submitDay, unlogDay, logs, groups, setLogs, addGroup, addAthleteToGroup, addSeasonMembership, focusAthleteId, focusTarget, onFocusClear, videoSubs, onOpenVideo, viewAsAthlete, focusProgramId, onFocusProgramDone }) {
   const [modal, setModal] = useState(false);
@@ -531,21 +516,27 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace" }}>Programs</h2>
-        <Btn onClick={openNew} small={isMobile}>+ New</Btn>
-      </div>
-      {programs.length > 0 && (
-        <div style={{ marginBottom: 16, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <ArchiveToggle value={archiveView} onChange={(v) => { setArchiveView(v); setFolderKey(null); }} counts={archiveCounts} />
+      {archiveView === "archived" ? (
+        <>
+          <button onClick={() => { setArchiveView("active"); setFolderKey(null); }} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "#71717A", marginBottom: 12, fontFamily: "inherit" }}>← Back to Programs</button>
+          <div style={{ marginBottom: 8 }}>
+            <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace", display: "flex", alignItems: "center", gap: 8 }}><span>🗄</span>Archived</h2>
+          </div>
+          <p style={{ margin: "0 0 16px", fontSize: 13, color: "#71717A" }}>Finished programs, kept for reference. Logs, notes and videos are all still here. Restore moves a program back to Active.</p>
+        </>
+      ) : (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace" }}>Programs</h2>
+          <Btn onClick={openNew} small={isMobile}>+ New</Btn>
+        </div>
+      )}
+      {(archiveView === "archived" ? archiveCounts.archived : archiveCounts.active) > 0 && (
+        <div style={{ marginBottom: 16 }}>
           <DeliveryToggle value={deliveryView} onChange={setDeliveryView} counts={deliveryCounts} />
         </div>
       )}
-      {archiveView === "archived" && visibleFolders.length > 0 && (
-        <p style={{ margin: "-4px 0 14px", fontSize: 13, color: "#71717A" }}>Finished programs, kept for reference. Logs, notes and videos are all still here. Restore moves a program back to Active.</p>
-      )}
       {programs.length === 0 ? <EmptyState icon="▦" title="No programs yet" sub="Create a training program." action="+ New Program" onAction={openNew} />
-        : visibleFolders.length === 0 && archiveView === "archived" ? <EmptyState icon="▦" title={`No archived ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="When a program is over, archive it from its card, its folder, or the Board. It lands here." />
+        : visibleFolders.length === 0 && archiveView === "archived" ? <EmptyState icon="🗄" title={`No archived ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="When a program is over, archive it from its card, its folder, or the Board. It lands here." />
         : visibleFolders.length === 0 ? <EmptyState icon="▦" title={`No ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="Create one, or open a program and change its delivery." action="+ New Program" onAction={openNew} /> : (
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
           {visibleFolders.map(folder => {
@@ -618,6 +609,24 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
           })}
         </div>
       )}
+      {/* The Archived folder: one card under the active programs. Opens its own In Person / Remote view. */}
+      {archiveView === "active" && archiveCounts.archived > 0 && (() => {
+        const archivedList = programs.filter(isArchived);
+        const byDelivery = DELIVERY_ORDER.map(id => [id, archivedList.filter(p => deliveryOf(p) === id).length]).filter(([, n]) => n > 0);
+        return (
+          <Card onClick={() => { setArchiveView("archived"); setFolderKey(null); }} style={{ cursor: "pointer", padding: isMobile ? 14 : 18, marginTop: 20, background: "#FAFAFA", borderLeft: "4px solid #A1A1AA" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", gap: 6, color: "#3F3F46" }}><span>🗄</span>Archived</div>
+                <div style={{ fontSize: 13, color: "#71717A", marginTop: 2 }}>
+                  {archivedList.length} finished program{archivedList.length !== 1 ? "s" : ""}{byDelivery.length ? " · " + byDelivery.map(([id, n]) => `${n} ${DELIVERY[id].label.toLowerCase()}`).join(" · ") : ""}
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "#52525B", fontWeight: 600, whiteSpace: "nowrap" }}>Open folder →</div>
+            </div>
+          </Card>
+        );
+      })()}
       <Modal open={modal} onClose={() => setModal(false)} title="New Program">
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <Input label="Program Name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Off-Season Block 1" />
