@@ -102,10 +102,21 @@ function DeliveryToggle({ value, onChange, counts, small }) {
   );
 }
 
+/*
+  Archive: programs that are over. archived_at is set, nothing is deleted; logs, notes
+  and videos stay attached. The Programs list shows Active by default; the Archived view
+  keeps finished programs one tap away for reference and can restore any of them.
+  The list shows active programs with the In Person / Remote toggle; Archived is a folder
+  card underneath that opens into its own In Person / Remote view.
+*/
+const isArchived = (p) => !!(p && p.archived_at);
+const archiveBtnStyle = { background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "4px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600, whiteSpace: "nowrap" };
+
 export default function Programs({ programs, addProgram, updateProgram, deleteProgram, athletes, exercises, updateExercise, addExercise, cats, colors, isMobile, submitDay, unlogDay, logs, groups, setLogs, addGroup, addAthleteToGroup, addSeasonMembership, focusAthleteId, focusTarget, onFocusClear, videoSubs, onOpenVideo, viewAsAthlete, focusProgramId, onFocusProgramDone }) {
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState({ name: "", selectedAthletes: [], weeks: 4, description: "", group_id: "", trackAsSeason: false, start_date: "", delivery: "in_person" });
   const [detail, setDetail] = useState(null);
+  const [archiveView, setArchiveView] = useState("active");
 
   // In Person / Remote toggle. Remembered per device so the coach lands back where they were.
   const [deliveryView, setDeliveryViewState] = useState("in_person");
@@ -129,7 +140,8 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
     const holdsBlock = (p) => (p.weeks || []).some(w => (w.days || []).some(d => (d.blocks || []).some(b => b.id === blockId)));
     const match = (blockId ? mine.find(holdsBlock) : null)
       || (wanted ? mine.find(p => (p.weeks || []).some(w => w.label === wanted)) : null);
-    setDetail((match || mine[0]).id);
+    // With no specific week to match, land on the athlete's active program, not an archived one.
+    setDetail((match || mine.find(p => !isArchived(p)) || mine[0]).id);
   }, [focusAthleteId, focusTarget, programs]);
   // Back from "View as athlete": reopen the program the coach left from.
   useEffect(() => {
@@ -300,9 +312,25 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
     return (p.name || "").trim();
   };
   const keyOf = (name) => (name || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const archiveCounts = {
+    active: programs.filter(p => !isArchived(p)).length,
+    archived: programs.filter(isArchived).length,
+  };
+  const viewPrograms = programs.filter(p => (archiveView === "archived") === isArchived(p));
+  const setArchived = async (list, archived) => {
+    const stamp = archived ? new Date().toISOString() : null;
+    for (const p of list) {
+      const { error } = (await updateProgram(p.id, { archived_at: stamp })) || {};
+      if (error) { window.alert(`Could not ${archived ? "archive" : "restore"} "${p.name}". Try again.`); return; }
+    }
+  };
+  const confirmArchive = (list, label) => {
+    const n = list.length;
+    return window.confirm(`Archive ${label}${n > 1 ? ` (${n} athlete copies)` : ""}? It moves to Archived. Nothing is deleted; logs and notes stay with it.`);
+  };
   const folders = (() => {
     const map = new Map();
-    programs.forEach(p => {
+    viewPrograms.forEach(p => {
       const name = baseNameOf(p);
       const key = keyOf(name);
       if (!map.has(key)) map.set(key, { key, name, programs: [] });
@@ -379,7 +407,7 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
     await updateProgram(ap.id, { weeks });
   };
 
-  if (detail && ap) return <ProgramDetail focusTarget={focusTarget} onFocusClear={onFocusClear} program={ap} programs={programs} exercises={exercises} updateExercise={updateExercise} addExercise={addExercise} cats={cats} colors={colors} addBlock={addBlock} updateBlock={updateBlock} removeBlock={removeBlock} moveBlock={moveBlock} onBack={() => { setDeliveryView(deliveryOf(ap)); setDetail(null); }} athletes={athletes} isMobile={isMobile} submitDay={submitDay} unlogDay={unlogDay} logs={logs || []} copyToAthletes={copyToAthletes} updateProgram={updateProgram} groups={groups} setLogs={setLogs} videoSubs={videoSubs} onOpenVideo={onOpenVideo} onViewAsAthlete={viewAsAthlete ? (a) => viewAsAthlete(a, { programId: ap.id }) : null} />;
+  if (detail && ap) return <ProgramDetail focusTarget={focusTarget} onFocusClear={onFocusClear} program={ap} programs={programs} exercises={exercises} updateExercise={updateExercise} addExercise={addExercise} cats={cats} colors={colors} addBlock={addBlock} updateBlock={updateBlock} removeBlock={removeBlock} moveBlock={moveBlock} onBack={() => { setDeliveryView(deliveryOf(ap)); setArchiveView(isArchived(ap) ? "archived" : "active"); setDetail(null); }} athletes={athletes} isMobile={isMobile} submitDay={submitDay} unlogDay={unlogDay} logs={logs || []} copyToAthletes={copyToAthletes} updateProgram={updateProgram} groups={groups} setLogs={setLogs} videoSubs={videoSubs} onOpenVideo={onOpenVideo} onViewAsAthlete={viewAsAthlete ? (a) => viewAsAthlete(a, { programId: ap.id }) : null} />;
 
   // ---- Folder detail: the athletes inside one program folder ----
   const activeFolder = folderKey ? folders.find(f => f.key === folderKey) : null;
@@ -393,7 +421,10 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
           <h2 style={{ margin: 0, fontSize: isMobile ? 20 : 26, fontFamily: "'Space Mono', monospace", display: "flex", alignItems: "center", gap: 8 }}><span>📁</span>{activeFolder.name}</h2>
           <div style={{ display: "flex", gap: 8 }}>
             <Btn small variant="secondary" onClick={() => { setRenameVal(activeFolder.name); setRenameOpen(true); }}>Rename</Btn>
-            {availableAthletes.length > 0 && <Btn small onClick={() => { setAddAthTargets([]); setAddAthModal(true); }}>+ Add Athletes</Btn>}
+            {archiveView === "archived"
+              ? <Btn small variant="secondary" onClick={async () => { await setArchived(activeFolder.programs, false); setFolderKey(null); }}>Restore folder</Btn>
+              : <Btn small variant="secondary" onClick={async () => { if (!confirmArchive(activeFolder.programs, `"${activeFolder.name}"`)) return; await setArchived(activeFolder.programs, true); setFolderKey(null); }}>Archive folder</Btn>}
+            {archiveView === "active" && availableAthletes.length > 0 && <Btn small onClick={() => { setAddAthTargets([]); setAddAthModal(true); }}>+ Add Athletes</Btn>}
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
@@ -415,7 +446,12 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
                     <div style={{ fontWeight: 700, fontSize: 15 }}>{ath?.name || "Unassigned"}</div>
                     <div style={{ fontSize: 12, color: "#71717A", marginTop: 2 }}>{ath?.sport || ""}{ath?.age ? ` · Age ${ath.age}` : ""} · {wks.length}wk</div>
                   </div>
-                  <Btn variant="danger" small onClick={(e) => { e.stopPropagation(); if (confirm(`Remove ${ath?.name || "this athlete"} from "${activeFolder.name}"? This deletes their copy of the program.`)) { deleteProgram(p.id); if (detail === p.id) setDetail(null); } }}>✕</Btn>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    {isArchived(p)
+                      ? <button title="Move back to Active" onClick={(e) => { e.stopPropagation(); setArchived([p], false); }} style={archiveBtnStyle}>Restore</button>
+                      : <button title="Move to Archived. Nothing is deleted." onClick={(e) => { e.stopPropagation(); if (confirmArchive([p], `${ath?.name || "this athlete"}'s copy`)) setArchived([p], true); }} style={archiveBtnStyle}>Archive</button>}
+                    <Btn variant="danger" small onClick={(e) => { e.stopPropagation(); if (confirm(`Remove ${ath?.name || "this athlete"} from "${activeFolder.name}"? This deletes their copy of the program.`)) { deleteProgram(p.id); if (detail === p.id) setDetail(null); } }}>✕</Btn>
+                  </div>
                 </div>
                 {wks.length > 0 && (
                   <div style={{ marginTop: 10 }}>
@@ -480,16 +516,28 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace" }}>Programs</h2>
-        <Btn onClick={openNew} small={isMobile}>+ New</Btn>
-      </div>
-      {programs.length > 0 && (
+      {archiveView === "archived" ? (
+        <>
+          <button onClick={() => { setArchiveView("active"); setFolderKey(null); }} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "#71717A", marginBottom: 12, fontFamily: "inherit" }}>← Back to Programs</button>
+          <div style={{ marginBottom: 8 }}>
+            <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace", display: "flex", alignItems: "center", gap: 8 }}><span>🗄</span>Archived</h2>
+          </div>
+          <p style={{ margin: "0 0 16px", fontSize: 13, color: "#71717A" }}>Finished programs, kept for reference. Logs, notes and videos are all still here. Restore moves a program back to Active.</p>
+        </>
+      ) : (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace" }}>Programs</h2>
+          <Btn onClick={openNew} small={isMobile}>+ New</Btn>
+        </div>
+      )}
+      {(archiveView === "archived" ? archiveCounts.archived : archiveCounts.active) > 0 && (
         <div style={{ marginBottom: 16 }}>
           <DeliveryToggle value={deliveryView} onChange={setDeliveryView} counts={deliveryCounts} />
         </div>
       )}
-      {programs.length === 0 ? <EmptyState icon="▦" title="No programs yet" sub="Create a training program." action="+ New Program" onAction={openNew} /> : visibleFolders.length === 0 ? <EmptyState icon="▦" title={`No ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="Create one, or open a program and change its delivery." action="+ New Program" onAction={openNew} /> : (
+      {programs.length === 0 ? <EmptyState icon="▦" title="No programs yet" sub="Create a training program." action="+ New Program" onAction={openNew} />
+        : visibleFolders.length === 0 && archiveView === "archived" ? <EmptyState icon="🗄" title={`No archived ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="When a program is over, archive it from its card, its folder, or the Board. It lands here." />
+        : visibleFolders.length === 0 ? <EmptyState icon="▦" title={`No ${DELIVERY[deliveryView].label.toLowerCase()} programs`} sub="Create one, or open a program and change its delivery." action="+ New Program" onAction={openNew} /> : (
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
           {visibleFolders.map(folder => {
             // Single-athlete program → behaves like a normal program card (opens directly)
@@ -508,7 +556,12 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
                       <div style={{ fontSize: 13, color: "#71717A", marginTop: 2 }}>{ath?.name || "Unassigned"} · {wks.length}wk</div>
                       {grp && <div style={{ marginTop: 4 }}><Badge color="#16A34A">{grp.name}</Badge></div>}
                     </div>
-                    <Btn variant="danger" small onClick={(e) => { e.stopPropagation(); if (confirm(`Delete "${folder.name}" for ${ath?.name || "this athlete"}?`)) { deleteProgram(p.id); if (detail === p.id) setDetail(null); } }}>✕</Btn>
+                    <div style={{ display: "flex", gap: 6, alignItems: "start" }}>
+                      {isArchived(p)
+                        ? <button title="Move back to Active" onClick={(e) => { e.stopPropagation(); setArchived([p], false); }} style={archiveBtnStyle}>Restore</button>
+                        : <button title="Move to Archived. Nothing is deleted." onClick={(e) => { e.stopPropagation(); if (confirmArchive([p], `"${folder.name}" for ${ath?.name || "this athlete"}`)) setArchived([p], true); }} style={archiveBtnStyle}>Archive</button>}
+                      <Btn variant="danger" small onClick={(e) => { e.stopPropagation(); if (confirm(`Delete "${folder.name}" for ${ath?.name || "this athlete"}?`)) { deleteProgram(p.id); if (detail === p.id) setDetail(null); } }}>✕</Btn>
+                    </div>
                   </div>
                   {p.description && <p style={{ fontSize: 13, color: "#52525B", marginTop: 8 }}>{briefSummary(p.description)}</p>}
                   {wks.length > 0 && (
@@ -556,6 +609,24 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
           })}
         </div>
       )}
+      {/* The Archived folder: one card under the active programs. Opens its own In Person / Remote view. */}
+      {archiveView === "active" && archiveCounts.archived > 0 && (() => {
+        const archivedList = programs.filter(isArchived);
+        const byDelivery = DELIVERY_ORDER.map(id => [id, archivedList.filter(p => deliveryOf(p) === id).length]).filter(([, n]) => n > 0);
+        return (
+          <Card onClick={() => { setArchiveView("archived"); setFolderKey(null); }} style={{ cursor: "pointer", padding: isMobile ? 14 : 18, marginTop: 20, background: "#FAFAFA", borderLeft: "4px solid #A1A1AA" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", gap: 6, color: "#3F3F46" }}><span>🗄</span>Archived</div>
+                <div style={{ fontSize: 13, color: "#71717A", marginTop: 2 }}>
+                  {archivedList.length} finished program{archivedList.length !== 1 ? "s" : ""}{byDelivery.length ? " · " + byDelivery.map(([id, n]) => `${n} ${DELIVERY[id].label.toLowerCase()}`).join(" · ") : ""}
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: "#52525B", fontWeight: 600, whiteSpace: "nowrap" }}>Open folder →</div>
+            </div>
+          </Card>
+        );
+      })()}
       <Modal open={modal} onClose={() => setModal(false)} title="New Program">
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <Input label="Program Name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Off-Season Block 1" />
@@ -1033,8 +1104,17 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
             <button onClick={() => onViewAsAthlete(ath)} title="Open this athlete's app on this program. Nothing you do there is saved." style={{ background: "#EFF6FF", border: "1px solid #BFDBFE", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#1E40AF", fontWeight: 700 }}>👁 View as athlete</button>
           )}
           <button onClick={() => { setCopyOpen(true); setCopyMode("program"); setCopyTargets([]); }} style={{ background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600 }}>⧉ Copy</button>
+          {program.archived_at
+            ? null
+            : <button title="Move to Archived. Nothing is deleted." onClick={async () => { if (!window.confirm(`Archive "${program.name}"? It moves to Archived. Nothing is deleted; logs and notes stay with it.`)) return; const { error } = (await updateProgram(program.id, { archived_at: new Date().toISOString() })) || {}; if (error) window.alert("Could not archive the program. Try again."); }} style={{ background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600 }}>Archive</button>}
         </div>
       </div>
+      {program.archived_at && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", margin: "0 0 10px", padding: "8px 12px", background: "#F4F4F5", border: "1px solid #E4E4E7", borderRadius: 8 }}>
+          <span style={{ fontSize: 13, color: "#52525B" }}><b>Archived</b> {new Date(program.archived_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}. Kept for reference.</span>
+          <button onClick={async () => { const { error } = (await updateProgram(program.id, { archived_at: null })) || {}; if (error) window.alert("Could not restore the program. Try again."); }} style={{ background: "#fff", border: "1px solid #D4D4D8", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#18181B", fontWeight: 700 }}>Restore to Active</button>
+        </div>
+      )}
       {program.description && <ProgramBrief text={program.description} />}
 
       {/* Delivery + Season link */}

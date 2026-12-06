@@ -6,7 +6,9 @@ import { fetchDismissals, dismissedSetFor, dismissGap, undismissGap } from "../l
 import { fetchNudges, nudgeKey, draftNudge, sendNudge, draftSessionNudge, sendSessionNudge } from "../lib/nudges";
 import { weekNumberLabel } from "../lib/weeks";
 
-export default function Dashboard({ athletes, programs, logs, cats, colors, isMobile, onNavigate }) {
+export default function Dashboard({ athletes, programs: allPrograms, logs, cats, colors, isMobile, onNavigate }) {
+  // Archived programs are finished: keep them out of counts and the missing-numbers list.
+  const programs = (allPrograms || []).filter(p => !p.archived_at);
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
   const recent = [...logs].slice(0, 5);
 
