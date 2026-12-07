@@ -15,6 +15,8 @@ import { withMedia, mediaSummary, mediaList } from "../lib/feedbackMedia";
 import { explainTempo } from "../lib/tempo";
 import { sameFamily } from "../lib/movementTimeline";
 import { effortText } from "../lib/logging";
+import { normName, findPrescription, findLogged, findDemos } from "../lib/reviewContext";
+import DemoVideo from "./DemoVideo";
 
 /*
   Coach video review queue.
@@ -90,28 +92,6 @@ export function pendingReviewCount(videoSubs) {
   return groupVideos(videoSubs).filter(g => g.waiting).length;
 }
 
-const normName = (s) => (s || "").toLowerCase().replace(/[-–—]/g, " ").replace(/\s+/g, " ").trim();
-
-// The prescribed block a clip was filmed from, with the program, week and day around it.
-// The indices place it in the program grid, so the same slot can be found in other weeks.
-function findPrescription(programs, v) {
-  if (!v?.block_id) return null;
-  for (const p of programs || []) {
-    if (p.athlete_id && p.athlete_id !== v.athlete_id) continue;
-    const weeks = p.weeks || [];
-    for (let wi = 0; wi < weeks.length; wi++) {
-      const days = weeks[wi].days || [];
-      for (let di = 0; di < days.length; di++) {
-        const blocks = days[di].blocks || [];
-        for (let bi = 0; bi < blocks.length; bi++) {
-          if (blocks[bi].id === v.block_id) return { program: p, week: weeks[wi], day: days[di], block: blocks[bi], wi, di, bi };
-        }
-      }
-    }
-  }
-  return null;
-}
-
 /*
   The athlete's most recent earlier review of the same thing, for the "Last time" panel.
 
@@ -153,30 +133,6 @@ export function findPreviousReview(groups, g, programs, logs) {
   const hit = bySlot || byExercise;
   if (!hit) return null;
   return { group: hit.group, logged: findLogged(logs, hit.group.lead, hit.rx) };
-}
-
-// What the athlete logged for this exercise in that session, if anything.
-function findLogged(logs, v, rx) {
-  const wl = rx?.week?.label || v.week_label;
-  const dl = rx?.day?.label || v.day_label;
-  const exId = rx?.block?.exerciseId;
-  const names = [v.exercise_name, rx?.block?.exerciseName].filter(Boolean).map(normName);
-  const hits = (logs || []).filter(l =>
-    l.athlete_id === v.athlete_id && l.week_label === wl && l.day_label === dl &&
-    ((exId && l.exercise_id === exId) || names.includes(normName(l.exercise_name)))
-  );
-  if (!hits.length) return null;
-  /*
-    One exercise in one session can have more than one log row (a save from the phone and
-    another from a second tap). Taking the first one showed numbers but silently dropped the
-    athlete's note when the note sat on the other row - "No 50 lb db" never reached review.
-    Use the most recent row for the numbers and keep every distinct note.
-  */
-  const at = (l) => new Date(l.logged_at || (l.date ? l.date + "T12:00:00" : 0)).getTime() || 0;
-  hits.sort((a, b) => at(b) - at(a));
-  const withNumbers = hits.find(l => l.load || l.reps || l.sets) || hits[0];
-  const notes = [...new Set(hits.map(l => (l.notes || "").trim()).filter(Boolean))];
-  return { ...withNumbers, notes: notes.join("\n") };
 }
 
 function ProgramPanel({ rx, logged }) {
@@ -253,7 +209,7 @@ async function markBellRead(videoIds) {
   if (error) console.error("video review: bell dismiss failed", error);
 }
 
-export default function VideoReview({ videoSubs, athletes, programs, logs, updateVideoSub, isMobile, focusTarget, onFocusClear, onOpenAthlete }) {
+export default function VideoReview({ videoSubs, athletes, programs, exercises, logs, updateVideoSub, isMobile, focusTarget, onFocusClear, onOpenAthlete }) {
   const [filter, setFilter] = useState("todo"); // todo | all
   const [athleteFilter, setAthleteFilter] = useState("");
   const [feedbackFor, setFeedbackFor] = useState(null); // review group
@@ -425,6 +381,9 @@ export default function VideoReview({ videoSubs, athletes, programs, logs, updat
 
                   {asked.length > 0 && <div style={{ fontSize: 13, color: "#1E3A8A", marginTop: 8, padding: "6px 10px", background: "#EFF6FF", borderRadius: 6 }}><b>Asked:</b> {asked.join(" · ")}</div>}
 
+                  {/* The library demo the athlete was shown, so feedback can be checked against it. */}
+                  <DemoVideo demos={findDemos({ video: v, programs, exercises, logs })} isMobile={isMobile} style={{ marginTop: 10 }} />
+
                   {/* Every clip in the set. Waiting reviews play inline; done ones stay folded
                       behind Watch so a long history does not load dozens of videos. */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 4 }}>
@@ -488,6 +447,7 @@ export default function VideoReview({ videoSubs, athletes, programs, logs, updat
         open={!!feedbackFor}
         video={feedbackFor?.lead || null}
         programs={feedbackFor ? (programs || []).filter(p => p.athlete_id === feedbackFor.lead.athlete_id) : []}
+        demos={feedbackFor ? findDemos({ video: feedbackFor.lead, programs, exercises, logs }) : []}
         athleteName={feedbackFor ? (feedbackFor.lead.athlete_name || nameOf(feedbackFor.lead.athlete_id)) : ""}
         previous={feedbackFor ? findPreviousReview(groups, feedbackFor, programs, logs) : null}
         onSaveFeedback={async (text, media) => { if (feedbackFor) await saveFeedback(feedbackFor, text, media); }}

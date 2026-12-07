@@ -11,6 +11,8 @@ import VideoFeedbackModal from "./VideoFeedbackModal";
 import { AttachmentDisplay } from "./MediaAttachments";
 import { withMedia, mediaSummary, mediaList } from "../lib/feedbackMedia";
 import { reviewGroupKey } from "./VideoReview";
+import { findDemos } from "../lib/reviewContext";
+import DemoVideo from "./DemoVideo";
 import { fetchCues } from "../lib/cues";
 import { supabase } from "../lib/supabase";
 import { effortText } from "../lib/logging";
@@ -55,7 +57,7 @@ function makeAccessCode(name, taken = []) {
   return code;
 }
 
-export default function Athletes({ athletes, programs, addAthlete, updateAthlete, deleteAthlete, logs, colors, cats, isMobile, groups, groupAthletes, addAthleteToGroup, removeAthleteFromGroup, baselines, updateBaseline, addBaseline, deleteBaseline, videoSubs, updateVideoSub, deleteVideoSub, viewAsAthlete, focusAthleteId, onFocusClear, provisionLogin }) {
+export default function Athletes({ athletes, programs, exercises, addAthlete, updateAthlete, deleteAthlete, logs, colors, cats, isMobile, groups, groupAthletes, addAthleteToGroup, removeAthleteFromGroup, baselines, updateBaseline, addBaseline, deleteBaseline, videoSubs, updateVideoSub, deleteVideoSub, viewAsAthlete, focusAthleteId, onFocusClear, provisionLogin }) {
   // Who will actually get a phone buzz when the coach writes. Notifications are per
   // device and only the athlete can turn them on, from their own phone.
   const [pushStatus, setPushStatus] = useState({});
@@ -628,6 +630,7 @@ export default function Athletes({ athletes, programs, addAthlete, updateAthlete
                       </div>
                       <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
                         <MediaLink url={v.video_url} title={v.exercise_name} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#fff", background: "#2563EB", textDecoration: "none", fontWeight: 700, padding: "4px 12px", borderRadius: 999 }}>▶ Watch</MediaLink>
+                        <DemoVideo demos={findDemos({ video: v, programs, exercises, logs })} mode="overlay" />
                         {canExport(v.video_url) && (
                           <button
                             onClick={() => runExport(v)}
@@ -755,6 +758,7 @@ export default function Athletes({ athletes, programs, addAthlete, updateAthlete
           open={!!feedbackFor}
           video={feedbackFor}
           programs={feedbackFor ? (programs || []).filter(p => p.athlete_id === feedbackFor.athlete_id) : []}
+          demos={feedbackFor ? findDemos({ video: feedbackFor, programs, exercises, logs }) : []}
           athleteName={(athletes || []).find(a => a.id === feedbackFor?.athlete_id)?.name}
           onSaveFeedback={async (text, media) => { if (feedbackFor) await saveFeedback(feedbackFor, text, media); }}
           onCueChanged={() => { if (feedbackFor) reloadCues(feedbackFor.athlete_id); }}
