@@ -320,7 +320,7 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
   const setArchived = async (list, archived) => {
     const stamp = archived ? new Date().toISOString() : null;
     for (const p of list) {
-      const { error } = (await updateProgram(p.id, { archived_at: stamp })) || {};
+      const { error } = (await updateProgram(p.id, { archived_at: stamp }, { quiet: true })) || {};
       if (error) { window.alert(`Could not ${archived ? "archive" : "restore"} "${p.name}". Try again.`); return; }
     }
   };
@@ -1106,13 +1106,13 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
           <button onClick={() => { setCopyOpen(true); setCopyMode("program"); setCopyTargets([]); }} style={{ background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600 }}>⧉ Copy</button>
           {program.archived_at
             ? null
-            : <button title="Move to Archived. Nothing is deleted." onClick={async () => { if (!window.confirm(`Archive "${program.name}"? It moves to Archived. Nothing is deleted; logs and notes stay with it.`)) return; const { error } = (await updateProgram(program.id, { archived_at: new Date().toISOString() })) || {}; if (error) window.alert("Could not archive the program. Try again."); }} style={{ background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600 }}>Archive</button>}
+            : <button title="Move to Archived. Nothing is deleted." onClick={async () => { if (!window.confirm(`Archive "${program.name}"? It moves to Archived. Nothing is deleted; logs and notes stay with it.`)) return; const { error } = (await updateProgram(program.id, { archived_at: new Date().toISOString() }, { quiet: true })) || {}; if (error) window.alert("Could not archive the program. Try again."); }} style={{ background: "none", border: "1px solid #E4E4E7", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#52525B", fontWeight: 600 }}>Archive</button>}
         </div>
       </div>
       {program.archived_at && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", margin: "0 0 10px", padding: "8px 12px", background: "#F4F4F5", border: "1px solid #E4E4E7", borderRadius: 8 }}>
           <span style={{ fontSize: 13, color: "#52525B" }}><b>Archived</b> {new Date(program.archived_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}. Kept for reference.</span>
-          <button onClick={async () => { const { error } = (await updateProgram(program.id, { archived_at: null })) || {}; if (error) window.alert("Could not restore the program. Try again."); }} style={{ background: "#fff", border: "1px solid #D4D4D8", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#18181B", fontWeight: 700 }}>Restore to Active</button>
+          <button onClick={async () => { const { error } = (await updateProgram(program.id, { archived_at: null }, { quiet: true })) || {}; if (error) window.alert("Could not restore the program. Try again."); }} style={{ background: "#fff", border: "1px solid #D4D4D8", borderRadius: 6, padding: "5px 12px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#18181B", fontWeight: 700 }}>Restore to Active</button>
         </div>
       )}
       {program.description && <ProgramBrief text={program.description} />}

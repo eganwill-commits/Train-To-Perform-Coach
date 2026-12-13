@@ -86,7 +86,7 @@ export default function Board({ athletes, programs, logs, videoSubs, updateVideo
   const archive = async (p) => {
     if (!window.confirm(`Archive "${p.name}"? It comes off the Board. The program and its logs are kept.`)) return;
     setBusy("prog" + p.id);
-    const { error } = await updateProgram(p.id, { archived_at: new Date().toISOString() });
+    const { error } = await updateProgram(p.id, { archived_at: new Date().toISOString() }, { quiet: true });
     setBusy(null);
     if (error) window.alert("Could not archive the program. Try again.");
   };
