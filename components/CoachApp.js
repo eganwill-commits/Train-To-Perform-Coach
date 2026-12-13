@@ -246,7 +246,7 @@ export default function CoachApp({ onLogout }) {
     return null;
   }, []);
 
-  const updateProgram = useCallback(async (id, updates) => {
+  const updateProgram = useCallback(async (id, updates, opts = {}) => {
     /*
       Never save weeks over a newer version. Read what is in the database now and merge
       this screen's changes into it (lib/mergeProgram.js): edits made elsewhere since the
@@ -255,7 +255,11 @@ export default function CoachApp({ onLogout }) {
     if (updates && updates.weeks) {
       const base = programsRef.current.find(p => p.id === id)?.weeks;
       const { data: db, error: readErr } = await supabase.from("programs").select("weeks").eq("id", id).single();
-      if (readErr) { console.error("updateProgram: could not read current weeks", readErr); return { error: readErr }; }
+      if (readErr) {
+        console.error("updateProgram: could not read current weeks", readErr);
+        if (!opts.quiet && typeof window !== "undefined") window.alert("That change was not saved: the program could not be read from the database. Check your connection and try again.");
+        return { error: readErr };
+      }
       const { weeks, conflicts, changedElsewhere } = mergeWeeks(base, updates.weeks, db?.weeks);
       updates = { ...updates, weeks };
       if (changedElsewhere) console.info("updateProgram: merged with changes saved since this screen loaded", id);
@@ -269,6 +273,19 @@ export default function CoachApp({ onLogout }) {
     }
     const { error } = await supabase.from("programs").update(updates).eq("id", id);
     if (!error) setPrograms(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
+    /*
+      A rejected program save used to vanish: most callers (Completed / Missed, block
+      edits, notes) ignore the return value, so the button looked dead. Dec 13 2026: the
+      tempo guard rejected every save to Mark Cashel's program and Completed "did nothing".
+      Say why, in the database's own words. Callers that report errors themselves pass
+      { quiet: true }.
+    */
+    if (error) {
+      console.error("updateProgram failed", id, error);
+      if (!opts.quiet && typeof window !== "undefined") {
+        window.alert("That change was not saved.\n\n" + (error.message || "The database rejected the save. Please try again."));
+      }
+    }
     // Callers that need to know (the Session Library reports per program) read this;
     // everything else ignores the return value exactly as before.
     return { error };
