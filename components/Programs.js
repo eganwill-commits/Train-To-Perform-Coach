@@ -11,7 +11,7 @@ import FeedbackModal from "./FeedbackModal";
 import ExerciseThread from "./ExerciseThread";
 import ExerciseVideoControl from "./ExerciseVideoControl";
 import { MediaLink } from "./VideoPlayer";
-import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, sessionDate } from "../lib/weeks";
+import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, sessionDate, hasSessionDate } from "../lib/weeks";
 import { fetchAllComments } from "../lib/comments";
 import { saveNoteReply } from "../lib/noteReplies";
 import { fetchNoteReads, isNoteUnread, sharedNote } from "../lib/noteReads";
@@ -1217,9 +1217,9 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
                   {day.status === "completed" && <span style={{ color: "#16A34A", fontWeight: 700, fontSize: 14 }}>✓</span>}
                   {day.status === "missed" && <span style={{ color: "#DC2626", fontWeight: 700, fontSize: 14 }}>✗</span>}
                   <h4 style={{ margin: 0, fontSize: 15 }}>{day.label}
-                    <span style={{ fontWeight: 400, fontSize: 12, color: "#71717A", marginLeft: 6 }}>
+                    {hasSessionDate(day.label) && <span style={{ fontWeight: 400, fontSize: 12, color: "#71717A", marginLeft: 6 }}>
                       {sessionDate(week.label, aw, day.label, program.start_date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                    </span>
+                    </span>}
                   </h4>
                 </div>
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
