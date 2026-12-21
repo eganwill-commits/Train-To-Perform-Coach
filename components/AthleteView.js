@@ -35,7 +35,7 @@ import CoachFeedbackPopup from "./CoachFeedbackPopup";
 import ExerciseThread, { VideoReplies } from "./ExerciseThread";
 import { AttachmentDisplay } from "./MediaAttachments";
 import { mediaList } from "../lib/feedbackMedia";
-import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, baselineColumnLabels, sessionDate, sessionDateISO as scheduledSessionISO, defaultDayId } from "../lib/weeks";
+import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, baselineColumnLabels, sessionDate, sessionDateISO as scheduledSessionISO, defaultDayId, hasSessionDate, sessionTag } from "../lib/weeks";
 import { fetchAllComments } from "../lib/comments";
 import { fetchCues, cuesForBlock } from "../lib/cues";
 import { buildMovementTopics, latestCoachWords, shortWeek } from "../lib/movementTimeline";
@@ -1202,12 +1202,15 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               <div style={{ display: "flex", gap: 6, margin: "0 0 10px", overflowX: "auto", paddingTop: 6, paddingRight: 6, paddingBottom: 2, WebkitOverflowScrolling: "touch" }}>
                 {week.days.map(d => {
                   const dt = sessionDate(week.label, aw, d.label, prog.start_date);
-                  const isToday = dt.getTime() === today.getTime();
+                  // A session with no date in its label (A / B / C programs) is not tied to a
+                  // calendar day: show its name, no date, and never mark it "Today".
+                  const dated = hasSessionDate(d.label);
+                  const isToday = dated && dt.getTime() === today.getTime();
                   const ids = week.days.map(x => x.id);
                   const shownId = ids.includes(activeDay) ? activeDay : defaultDayId(week, aw, aw === currentWeekIndex, prog.start_date);
                   const on = !showWholeWeek && shownId === d.id;
                   const st = d.status || week.status || "";
-                  const wd = dt.toLocaleDateString("en-US", { weekday: "short" });
+                  const wd = dated ? dt.toLocaleDateString("en-US", { weekday: "short" }) : sessionTag(d.label);
                   const dayUnread = isNoteUnread(noteReads, prog.id, d);
                   return (
                     <button key={d.id} onClick={() => { setShowWholeWeek(false); setActiveDay(d.id); }} style={{
@@ -1220,7 +1223,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                       <div style={{ fontSize: 13, fontWeight: 700 }}>
                         {st === "completed" ? "✓ " : st === "missed" ? "✗ " : ""}{wd}
                       </div>
-                      <div style={{ fontSize: 10, opacity: 0.7 }}>{dt.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</div>
+                      <div style={{ fontSize: 10, opacity: 0.7, minHeight: 12 }}>{dated ? dt.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}</div>
                     </button>
                   );
                 })}
@@ -1285,9 +1288,9 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                 {dayStatus === "completed" && <span style={{ color: "#16A34A", fontWeight: 700, fontSize: 14 }}>✓</span>}
                 {dayStatus === "missed" && <span style={{ color: "#DC2626", fontWeight: 700, fontSize: 14 }}>✗</span>}
                 <h4 style={{ margin: 0, fontSize: 15 }}>{day.label}
-                  <span style={{ fontWeight: 400, fontSize: 12, color: "#71717A", marginLeft: 6 }}>
+                  {hasSessionDate(day.label) && <span style={{ fontWeight: 400, fontSize: 12, color: "#71717A", marginLeft: 6 }}>
                     {sessionDate(week.label, aw, day.label, prog.start_date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                  </span>
+                  </span>}
                 </h4>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
