@@ -16,6 +16,7 @@ import DemoVideo from "./DemoVideo";
 import { fetchCues } from "../lib/cues";
 import { supabase } from "../lib/supabase";
 import { effortText } from "../lib/logging";
+import SeasonSwitch from "./SeasonSwitch";
 
 function formatDate(d) {
   return new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -57,7 +58,7 @@ function makeAccessCode(name, taken = []) {
   return code;
 }
 
-export default function Athletes({ athletes, programs, exercises, addAthlete, updateAthlete, deleteAthlete, logs, colors, cats, isMobile, groups, groupAthletes, addAthleteToGroup, removeAthleteFromGroup, baselines, updateBaseline, addBaseline, deleteBaseline, videoSubs, updateVideoSub, deleteVideoSub, viewAsAthlete, focusAthleteId, onFocusClear, provisionLogin }) {
+export default function Athletes({ athletes, updateProgram, programs, exercises, addAthlete, updateAthlete, deleteAthlete, logs, colors, cats, isMobile, groups, groupAthletes, addAthleteToGroup, removeAthleteFromGroup, baselines, updateBaseline, addBaseline, deleteBaseline, videoSubs, updateVideoSub, deleteVideoSub, viewAsAthlete, focusAthleteId, onFocusClear, provisionLogin }) {
   // Who will actually get a phone buzz when the coach writes. Notifications are per
   // device and only the athlete can turn them on, from their own phone.
   const [pushStatus, setPushStatus] = useState({});
@@ -315,6 +316,8 @@ export default function Athletes({ athletes, programs, exercises, addAthlete, up
             </button>
           </div>
         </Card>
+
+        <SeasonSwitch athlete={activeAthlete} programs={programs} updateProgram={updateProgram} onViewAs={viewAsAthlete} isMobile={isMobile} />
 
         {/* Coach Reference — first thing under the header, because the reason it
             exists is being able to open it one-handed in the middle of a session. */}

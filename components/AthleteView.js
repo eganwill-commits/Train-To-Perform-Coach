@@ -43,6 +43,8 @@ import { markFeedbackSeen } from "../lib/feedbackSeen";
 import { MUST_LOG_CATS, NUDGE_CATS, findMissingNumberSessions, mustLogProgress } from "../lib/logging";
 import { fetchDismissals } from "../lib/dismissals";
 import { fetchNoteReads, isNoteUnread, markNoteRead, sharedNote } from "../lib/noteReads";
+import { MenuHome, WinterLog, LastProgram, BackBar } from "./SeasonMenu";
+import { activeMenuProgram, lastProgramFor, isMenuProgram, menuOf, visitLabel, DONE_NAME } from "../lib/menu";
 
 function useIsMobile(bp = 768) {
   const [m, setM] = useState(false);
@@ -266,7 +268,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   */
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const known = new Set(["my-program", "my-progress", "my-baselines", "my-logs", "timers", "my-videos", "messages", "ai-chat"]);
+    const known = new Set(["my-program", "last-program", "winter-log", "my-progress", "my-baselines", "my-logs", "timers", "my-videos", "messages", "ai-chat"]);
     try {
       const q = new URLSearchParams(window.location.search);
       const pg = q.get("page");
@@ -282,6 +284,56 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
     navigator.serviceWorker?.addEventListener?.("message", onMsg);
     return () => navigator.serviceWorker?.removeEventListener?.("message", onMsg);
   }, []);
+  /*
+    In-Season Menu (lib/menu.js). When the coach has it switched on, "Today" becomes a menu
+    of undated sessions, his last program is one tap away to look back on, and the Winter
+    Log replaces Completed Workouts. Off, or for anyone without one: nothing here changes.
+  */
+  const menuProgram = activeMenuProgram(programs);
+  const lastProg = menuProgram ? lastProgramFor(programs, menuProgram) : null;
+  // The session he has open: { dayId, date }. The date is fixed when he opens it, so a
+  // workout that runs past midnight stays one visit. Kept on the device so a phone that
+  // drops the tab mid-workout comes back to the same session.
+  const [openSession, setOpenSessionState] = useState(null);
+  const sessionKeyLS = `t2p_menu_open_${athlete.id}`;
+  const setOpenSession = (s) => {
+    setOpenSessionState(s);
+    try { if (s) window.localStorage.setItem(sessionKeyLS, JSON.stringify(s)); else window.localStorage.removeItem(sessionKeyLS); } catch {}
+  };
+  const menuId = menuProgram?.id;
+  const openMenuDay = (day) => {
+    const date = localDateISO();
+    /*
+      Typed numbers are kept on the device by exercise, so a new visit has to clear the last
+      visit's or they would sit in the boxes. Same day: leave them, he is coming back to it.
+    */
+    try {
+      const vk = `t2p_menu_visit_${athlete.id}`, rk = `t2p_results_${athlete.id}`;
+      const visits = JSON.parse(window.localStorage.getItem(vk) || "{}");
+      if (visits[day.id] !== date) {
+        const drafts = JSON.parse(window.localStorage.getItem(rk) || "{}");
+        (day.blocks || []).forEach(b => { delete drafts[b.id]; });
+        window.localStorage.setItem(rk, JSON.stringify(drafts));
+        window.localStorage.setItem(vk, JSON.stringify({ ...visits, [day.id]: date }));
+      }
+    } catch {}
+    setOpenSession({ dayId: day.id, date });
+  };
+  useEffect(() => {
+    if (!menuId) return;
+    try {
+      const s = JSON.parse(window.localStorage.getItem(sessionKeyLS) || "null");
+      if (s && s.date === localDateISO()) setOpenSessionState(s); else window.localStorage.removeItem(sessionKeyLS);
+    } catch {}
+  }, [menuId]);
+  // A coach reply names an exercise: open it where it lives, on the menu or the last program.
+  useEffect(() => {
+    if (!menuProgram || page !== "my-program" || !focusRef) return;
+    const day = (menuProgram.weeks[0].days || []).find(d => (d.blocks || []).some(b => b.id === focusRef));
+    if (day) { if (openSession?.dayId !== day.id) openMenuDay(day); }
+    else if (lastProg && (lastProg.weeks || []).some(w => (w.days || []).some(d => (d.blocks || []).some(b => b.id === focusRef)))) setPage("last-program");
+  }, [menuId, page, focusRef]);
+
   const toastNav = (targetPage) => { setPage(targetPage === "messages" ? "messages" : "my-program"); if (isMobile) setNavOpen(false); };
   // Coach preview is read-only: neutralize every write so nothing is saved
   const ro = !!readOnly;
@@ -291,6 +343,42 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   const deleteLogRO = ro ? null : deleteLog;
   const deleteDayLogsRO = ro ? null : deleteDayLogs;
   const updateBaselineRO = ro ? null : updateBaseline;
+
+  const openDay = menuProgram && openSession ? (menuProgram.weeks[0].days || []).find(d => d.id === openSession.dayId) : null;
+  const openLabel = openDay ? visitLabel(menuProgram, openSession.date) : "";
+  const doneRow = openDay ? logs.find(l => l.week_label === openLabel && l.day_label === openDay.label && l.exercise_name === DONE_NAME) : null;
+  const bankSession = async () => {
+    // Leaving the field saves whatever was typed last.
+    document.activeElement?.blur?.();
+    if (!doneRow) {
+      await addLog({
+        athlete_id: athlete.id, athlete_name: athlete.name, exercise_id: "", exercise_name: DONE_NAME,
+        category: "REC", sets: "", reps: "", load: "", rir: "", notes: "", exercise_status: "completed",
+        date: openSession.date, week_label: openLabel, day_label: openDay.label,
+      });
+    }
+    setOpenSession(null);
+    setPage("winter-log");
+  };
+  const removeVisit = async (v) => {
+    const { error } = await supabase.from("logs").delete().in("id", v.rows.map(l => l.id));
+    if (error) { window.alert("Could not remove that. Try again."); return; }
+    setLogs(prev => prev.filter(l => !v.rows.some(r => r.id === l.id)));
+  };
+  // The menu's own nav: no Today, no baselines, no completion list.
+  const navItems = !menuProgram ? ATHLETE_NAV : [
+    { id: "my-program", icon: "▦", label: "In-Season Menu", sub: "Use them whenever", main: true },
+    ...(lastProg ? [{ id: "last-program", icon: "◷", label: menuOf(menuProgram).lastLabel || "Last program", sub: "To look back on", main: true }] : []),
+    { id: "winter-log", icon: "◉", label: "Winter Log" },
+    ...ATHLETE_NAV.filter(n => !["my-program", "my-baselines", "my-logs"].includes(n.id)),
+  ];
+  // A page that only exists in one mode falls back to that mode's equivalent.
+  const shown = menuProgram
+    ? (page === "my-logs" ? "winter-log" : page === "last-program" && !lastProg ? "my-program" : page)
+    : (page === "winter-log" ? "my-logs" : page === "last-program" ? "my-program" : page);
+  // On a regular program the winter menu stays out of the program list; its logs remain.
+  const regularPrograms = programs.some(isMenuProgram) ? programs.filter(p => !isMenuProgram(p)) : programs;
+  const goSeason = (view) => { setPage(view === "last" ? "last-program" : "my-program"); };
 
   if (!loaded) return <div className="t2p-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans', sans-serif" }}><p style={{ color: "#71717A" }}>Loading…</p></div>;
 
@@ -317,14 +405,14 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
           </div>
         </div>
         <div style={{ flex: 1, padding: "12px 10px", display: "flex", flexDirection: "column", gap: 2 }}>
-          {ATHLETE_NAV.map(n => (
+          {navItems.map(n => (
             <button key={n.id} onClick={() => nav(n.id)} style={{
               display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 8,
-              border: "none", background: page === n.id ? "#27272A" : "transparent",
-              color: page === n.id ? "#fff" : "#A1A1AA", fontSize: 14, fontWeight: 600,
+              border: "none", background: shown === n.id ? (n.main ? "#F97316" : "#27272A") : "transparent",
+              color: shown === n.id ? (n.main ? "#18181B" : "#fff") : "#A1A1AA", fontSize: 14, fontWeight: 600,
               cursor: "pointer", fontFamily: "inherit", textAlign: "left",
             }}>
-              <span style={{ fontSize: 16 }}>{n.icon}</span>{n.label}
+              <span style={{ fontSize: 16 }}>{n.icon}</span>{n.sub ? <span>{n.label}<span style={{ display: "block", fontSize: 12, fontWeight: 500, marginTop: 1 }}>{n.sub}</span></span> : n.label}
               {n.id === "messages" && unreadMsgCount > 0 && <span style={{ background: "#DC2626", color: "#fff", fontSize: 10, fontWeight: 700, borderRadius: 10, padding: "1px 5px", minWidth: 16, textAlign: "center", marginLeft: "auto" }}>{unreadMsgCount}</span>}
             </button>
           ))}
@@ -349,10 +437,14 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
           </header>
         )}
         <main className="t2p-main" style={{ flex: 1, padding: isMobile ? "12px 10px" : 32, maxWidth: "100%", overflowX: "hidden" }}>
-          {page === "my-program" && <MyProgram programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={initialProgramId} readOnly={ro} />}
-          {page === "my-progress" && <MyProgress logs={logs} programs={programs} isMobile={isMobile} />}
+          {menuProgram && shown === "my-program" && !openDay && <MenuHome program={menuProgram} logs={logs} athlete={athlete} isMobile={isMobile} lastProgram={lastProg} onOpen={openMenuDay} onView={goSeason} onLog={() => setPage("winter-log")} />}
+          {menuProgram && shown === "my-program" && openDay && <MyProgram key={`${openDay.id}-${openSession.date}`} menu={{ dayId: openDay.id, label: openLabel, where: openDay.menu?.where, minutes: openDay.menu?.minutes, legs: openDay.menu?.legs, done: !!doneRow, onBack: () => { document.activeElement?.blur?.(); setOpenSession(null); }, onBank: bankSession }} programs={programs} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={menuProgram.id} readOnly={ro} />}
+          {menuProgram && shown === "last-program" && <LastProgram key={lastProg.id} program={lastProg} menuProgram={menuProgram} logs={logs} exercises={exercises} videoSubs={videoSubs} colors={colors} athlete={athlete} isMobile={isMobile} onView={goSeason} focusBlockId={focusRef} onFocusDone={clearFocus} />}
+          {menuProgram && shown === "winter-log" && <WinterLog program={menuProgram} logs={logs} isMobile={isMobile} onBack={() => setPage("my-program")} onRemove={ro ? null : removeVisit} />}
+          {!menuProgram && shown === "my-program" && <MyProgram programs={regularPrograms} setPrograms={setPrograms} exercises={exercises} colors={colors} cats={cats} isMobile={isMobile} athlete={athlete} addLog={addLogRO} logs={logs} groups={groups} addVideoSub={addVideoSubRO} videoSubs={videoSubs} deleteVideoSub={deleteVideoSubRO} setLogs={setLogs} focusBlockId={focusRef} onFocusDone={clearFocus} initialProgramId={initialProgramId} readOnly={ro} />}
+          {page === "my-progress" && <MyProgress logs={logs} programs={programs} isMobile={isMobile} hideScores={!!menuProgram && menuOf(menuProgram).hideScores !== false} />}
           {page === "my-baselines" && <MyBaselines baselines={baselines} groups={groups} programs={programs} athleteId={athlete.id} updateBaseline={updateBaselineRO} isMobile={isMobile} />}
-          {page === "my-logs" && <MyLogs logs={logs} colors={colors} cats={cats} isMobile={isMobile} deleteLog={deleteLogRO} deleteDayLogs={deleteDayLogsRO} />}
+          {shown === "my-logs" && <MyLogs logs={logs} colors={colors} cats={cats} isMobile={isMobile} deleteLog={deleteLogRO} deleteDayLogs={deleteDayLogsRO} />}
           {page === "timers" && <Timers role="athlete" athlete={athlete} exercises={exercises} isMobile={isMobile} readOnly={ro} />}
           {page === "my-videos" && <MyVideos videoSubs={videoSubs} addVideoSub={addVideoSubRO} deleteVideoSub={deleteVideoSubRO} athlete={athlete} exercises={exercises} cats={cats} colors={colors} isMobile={isMobile} focusId={focusRef} onFocusDone={clearFocus} />}
           {page === "messages" && (ro ? <div style={{ padding: 24, color: "#71717A", fontSize: 14 }}>Messaging is disabled in coach preview.</div> : <Messages currentUserId={athlete.id} currentUserName={athlete.name} isMobile={isMobile} />)}
@@ -396,8 +488,8 @@ function CoachLastTime({ words, when, readOnly }) {
   );
 }
 
-function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, onFocusDone, initialProgramId, readOnly }) {
-  const [selectedProg, setSelectedProg] = useState(null);
+function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, athlete, addLog, logs, groups, addVideoSub, videoSubs, deleteVideoSub, setLogs, focusBlockId, onFocusDone, initialProgramId, readOnly, menu }) {
+  const [selectedProg, setSelectedProg] = useState(menu ? initialProgramId : null);
   const [expandedBlock, setExpandedBlock] = useState(null);
   const [aw, setAw] = useState(0);
   // What the athlete has typed, keyed by block id.
@@ -980,8 +1072,14 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
     );
   }
 
-  const weeks = prog.weeks || [];
-  const week = weeks[aw];
+  /*
+    One session from the In-Season Menu: the same card, filed under this visit's own label
+    (lib/menu.js), with everything that counts, dates or chases him left out.
+  */
+  const weeks = menu
+    ? [{ ...prog.weeks[0], label: menu.label, days: (prog.weeks[0].days || []).filter(d => d.id === menu.dayId) }]
+    : (prog.weeks || []);
+  const week = weeks[menu ? 0 : aw];
   // A program can hide the pillar badges from the athlete (week.hidePillars, set on every
   // week by the coach toggle), e.g. a family week where MVT/PWR/STR labels only confuse.
   // Display only: the categories still drive logging prompts and coach views.
@@ -990,6 +1088,14 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
 
   return (
     <div style={{ maxWidth: "100%", overflowX: "hidden" }}>
+      {menu && (
+        <div style={{ marginBottom: 12 }}>
+          <BackBar onBack={menu.onBack} />
+          <h2 style={{ margin: "4px 0 0", fontSize: isMobile ? 22 : 28, fontFamily: "'Space Mono', monospace", lineHeight: 1.25 }}>{week.days[0]?.label}</h2>
+          <div style={{ fontSize: 14, color: "#52525B", marginTop: 4 }}>{[menu.minutes, menu.legs].filter(Boolean).join(". ")}</div>
+        </div>
+      )}
+      {!menu && <>
       <button onClick={() => setSelectedProg(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: 14, color: "#71717A", marginBottom: 8, fontFamily: "inherit" }}>← All programs{programs.length > 1 ? ` (${programs.length})` : ""}</button>
       {canPersist && <PushPrompt athleteId={athlete.id} compact={isMobile} />}
       <h2 style={{ margin: "0 0 6px", fontSize: isMobile ? 16 : 24, fontFamily: "'Space Mono', monospace", wordBreak: "break-word", lineHeight: 1.3 }}>{prog.name}</h2>
@@ -1108,11 +1214,13 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
         );
       })()}
 
+      </>}
+
       {/*
         Unread coach notes, top of the page. Current and past weeks only. One tap lands on
         the first unread session with its note open at the top of the card.
       */}
-      {prog && (() => {
+      {!menu && prog && (() => {
         const unread = [];
         weeks.forEach((w, wi) => {
           if (wi > currentWeekIndex) return;
@@ -1138,10 +1246,10 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
       })()}
 
       {/* Notes Board */}
-      <NotesBoard athleteId={athlete.id} authorName={athlete.name} authorRole="athlete" isMobile={isMobile} />
+      {!menu && <NotesBoard athleteId={athlete.id} authorName={athlete.name} authorRole="athlete" isMobile={isMobile} />}
 
       {/* Week tabs — current and past only */}
-      {(() => {
+      {!menu && (() => {
         const currentWi = weekCurrentIndex(weeks, prog?.start_date);
         return (
           <>
@@ -1244,7 +1352,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
         const shownId = ids.includes(activeDay) ? activeDay : defaultDayId(week, aw, aw === currentWeekIndex, prog.start_date);
         return week.days.filter(day => showWholeWeek || ids.length <= 1 || day.id === shownId);
       })().map(day => {
-        const dayStatus = day.status || week.status || "";
+        const dayStatus = menu ? "" : (day.status || week.status || "");
         const weekLabel = week.label || "";
         const dayLabel = day.label || "";
         const normalize = (s) => (s || "").toLowerCase().replace(/[-–—]/g, " ").replace(/\s+/g, " ").trim();
@@ -1275,6 +1383,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
         // This session's calendar date: "Last time" never reaches forward past it.
         const sessionDateISO = (() => {
           const today = localDateISO();
+          if (menu) return today; // undated: "last time" is simply the last time
           const iso = scheduledSessionISO(week.label, aw, day.label, prog.start_date);
           return iso < today ? iso : today;
         })();
@@ -1287,7 +1396,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {dayStatus === "completed" && <span style={{ color: "#16A34A", fontWeight: 700, fontSize: 14 }}>✓</span>}
                 {dayStatus === "missed" && <span style={{ color: "#DC2626", fontWeight: 700, fontSize: 14 }}>✗</span>}
-                <h4 style={{ margin: 0, fontSize: 15 }}>{day.label}
+                <h4 style={{ margin: 0, fontSize: 15 }}>{menu ? "The session" : day.label}
                   {hasSessionDate(day.label) && <span style={{ fontWeight: 400, fontSize: 12, color: "#71717A", marginLeft: 6 }}>
                     {sessionDate(week.label, aw, day.label, prog.start_date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                   </span>}
@@ -1297,7 +1406,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                 {dayStatus === "missed" && <span style={{ fontSize: 11, fontWeight: 600, color: "#DC2626" }}>Missed</span>}
                 {dayStatus === "completed" && <span style={{ fontSize: 11, fontWeight: 600, color: "#16A34A" }}>Done</span>}
                 <span style={{ fontSize: 11, color: "#A1A1AA" }}>
-                  {day.blocks.length} exercises{(() => { const k = day.blocks.filter(b => MUST_LOG_CATS.has(b.category)).length; return k ? ` · ${k} to log` : ""; })()}
+                  {day.blocks.length} exercises{(() => { const k = day.blocks.filter(b => MUST_LOG_CATS.has(b.category)).length; return k && !menu ? ` · ${k} to log` : ""; })()}
                 </span>
               </div>
             </div>
@@ -1317,6 +1426,8 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               const text = sharedNote(day);
               if (!text) return null;
               const preview = !addLog;
+              // On the menu a note is just there to read: no badge, nothing to acknowledge.
+              if (menu) return <div style={{ marginBottom: 10, padding: "11px 13px", background: "#FEF3C7", borderRadius: 10, fontSize: 14, lineHeight: 1.5, color: "#713F12", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{text}</div>;
               const unread = isNoteUnread(noteReads, prog.id, day);
               const read = noteReads[`${prog.id}:${day.id}`];
               if (!unread && !noteOpen[day.id]) {
@@ -1354,7 +1465,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               const dayOpts = EQUIP_OPTIONS.filter(o =>
                 (day.blocks || []).some(b => { const e = exerciseFor(b); return e && e.variants && e.variants[o.value]; })
               );
-              if (dayOpts.length <= 1) return null;
+              if (dayOpts.length <= 1 || menu?.where === "home") return null;
               const cur = tierForDay(day.id);
               const overridden = (day.blocks || []).filter(b => blockTier[b.id] && blockTier[b.id] !== cur).length;
               return (
@@ -1528,7 +1639,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                         of the athlete at the moment he could log it, it just no longer raises
                         a session-level alert to the coach on its own.
                       */}
-                      {NUDGE_CATS.has(block.category) && !hasInput &&
+                      {!menu && NUDGE_CATS.has(block.category) && !hasInput &&
                         !(loggedResult && ((loggedResult.load || "") !== "" || (loggedResult.sets || "") !== "" || (loggedResult.rir || "") !== "" || (loggedResult.rpe || "") !== "")) && (
                         <span style={{
                           fontSize: 10, fontWeight: 800, color: "#fff",
@@ -1559,7 +1670,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
                         const dayCur = tierForDay(day.id);
                         const cur = tierFor(block, day.id);
                         const opts = EQUIP_OPTIONS.filter(o => exo.variants[o.value]);
-                        if (opts.length <= 1) return null;
+                        if (opts.length <= 1 || menu?.where === "home") return null;
                         const isOverride = !!blockTier[block.id] && blockTier[block.id] !== dayCur;
                         return (
                           <details style={{ marginTop: 8 }} open={isOverride}>
@@ -1818,7 +1929,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               failure. It counts the lifts and finishers - the LOG IT movements - so
               finishing it is both achievable and the thing the coach actually needs.
             */}
-            {day.blocks.length > 0 && dayStatus !== "missed" && (() => {
+            {!menu && day.blocks.length > 0 && dayStatus !== "missed" && (() => {
               const { done, total, complete } = mustLogProgress(day, blockLogMap);
               if (total === 0) return null;
               const pct = Math.round((done / total) * 100);
@@ -1857,7 +1968,8 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
               and the coach already has their own Completed/Missed on the same day in
               Programs.js, writing the same field.
             */}
-            {day.blocks.length > 0 && (() => {
+            {menu && <BankButton menu={menu} disabled={!addLog} />}
+            {!menu && day.blocks.length > 0 && (() => {
               const preview = !addLog;
               const busy = submitting === day.id;
               const dim = busy || preview;
@@ -1913,6 +2025,27 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
           <div style={{ fontSize: 13, color: "#1E3A5F", whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{week.coachRecap}</div>
         </div>
       )}
+    </div>
+  );
+}
+
+// The only button at the end of a menu session. There is no "missed" to choose.
+function BankButton({ menu, disabled }) {
+  const [busy, setBusy] = useState(false);
+  const tap = async () => {
+    setBusy(true);
+    try { await menu.onBank(); } catch (e) {
+      console.error("bank session failed", e);
+      setBusy(false);
+      window.alert("Could not save that. Your numbers are safe, please try again.");
+    }
+  };
+  return (
+    <div style={{ marginTop: 10 }}>
+      <button type="button" disabled={disabled || busy} onClick={tap} style={{ width: "100%", minHeight: 54, border: "none", borderRadius: 12, background: "#15803D", color: "#fff", fontSize: 16, fontWeight: 700, fontFamily: "inherit", cursor: "pointer", opacity: disabled || busy ? 0.6 : 1 }}>
+        {busy ? "Saving…" : menu.done ? "Banked. See your Winter Log" : "Done, bank it"}
+      </button>
+      <p style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.45, color: "#52525B", textAlign: "center" }}>Logging is optional. The date saves by itself, and everything you log is in your Winter Log.</p>
     </div>
   );
 }

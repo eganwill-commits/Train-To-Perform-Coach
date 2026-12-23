@@ -79,7 +79,7 @@ function Stat({ value, label, sub }) {
   );
 }
 
-export default function MyProgress({ logs, programs, isMobile }) {
+export default function MyProgress({ logs, programs, isMobile, hideScores }) {
   const [cat, setCat] = useState("STR");
   const series = useMemo(() => progressSeries(logs), [logs]);
   const att = useMemo(() => attendanceStats(programs), [programs]);
@@ -96,8 +96,8 @@ export default function MyProgress({ logs, programs, isMobile }) {
       <p style={{ fontSize: 13, color: MUTED, margin: "0 0 16px" }}>Built from the numbers you log. The more you log, the more this shows.</p>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <Stat value={att.streak} label="Session streak" sub="completed in a row" />
-        <Stat value={att.pct == null ? "—" : `${att.pct}%`} label="Attendance" sub={`${att.completed} of ${att.tracked}`} />
+        {!hideScores && <Stat value={att.streak} label="Session streak" sub="completed in a row" />}
+        {!hideScores && <Stat value={att.pct == null ? "—" : `${att.pct}%`} label="Attendance" sub={`${att.completed} of ${att.tracked}`} />}
         <Stat value={prs30} label="Bests · 30 days" sub="lifts at a new high" />
       </div>
 

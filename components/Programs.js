@@ -21,6 +21,8 @@ import { fetchCues, cuesForBlock } from "../lib/cues";
 import ProgramBrief, { briefSummary } from "./ProgramBrief";
 import { effortOf, effortText } from "../lib/logging";
 import { InsertSessionModal, SaveTemplateModal } from "./SessionLibrary";
+import { WinterLog } from "./SeasonMenu";
+import { isMenuProgram, isVisitOf } from "../lib/menu";
 
 /* Local calendar date, not UTC — see the note in AthleteView.js. */
 const localDateISO = () => {
@@ -139,7 +141,9 @@ export default function Programs({ programs, addProgram, updateProgram, deletePr
     const blockId = focusTarget?.blockId;
     const holdsBlock = (p) => (p.weeks || []).some(w => (w.days || []).some(d => (d.blocks || []).some(b => b.id === blockId)));
     const match = (blockId ? mine.find(holdsBlock) : null)
-      || (wanted ? mine.find(p => (p.weeks || []).some(w => w.label === wanted)) : null);
+      || (wanted ? mine.find(p => (p.weeks || []).some(w => w.label === wanted)) : null)
+      // A menu visit is filed as "Winter Menu · Jan 6, 2027": open the menu it came from.
+      || (wanted ? mine.find(p => isVisitOf(p, wanted)) : null);
     // With no specific week to match, land on the athlete's active program, not an archived one.
     setDetail((match || mine.find(p => !isArchived(p)) || mine[0]).id);
   }, [focusAthleteId, focusTarget, programs]);
@@ -825,6 +829,7 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
     }
     const weeks = program.weeks || [];
     let wi = focusTarget.weekLabel ? weeks.findIndex(w => w.label === focusTarget.weekLabel) : -1;
+    if (wi < 0 && isVisitOf(program, focusTarget.weekLabel)) wi = 0;
     let dayLabel = focusTarget.dayLabel || null;
     if (focusTarget.blockId) {
       weeks.forEach((w, i) => (w.days || []).forEach(d => {
@@ -1143,6 +1148,12 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
         <input type="date" value={program.start_date || ""} onChange={e => updateProgram(program.id, { start_date: e.target.value || null })} style={{ padding: "4px 8px", border: "1px solid #E4E4E7", borderRadius: 6, fontSize: 13, fontFamily: "inherit", background: "#fff", cursor: "pointer" }} />
         <span style={{ fontSize: 11, color: "#A1A1AA" }}>Week 1 Monday — sets every week/day date</span>
       </div>
+
+      {isMenuProgram(program) && (
+        <div style={{ marginBottom: 16, padding: isMobile ? 12 : 16, border: "1px solid #E4E4E7", borderRadius: 12, background: "#FAFAFA" }}>
+          <WinterLog program={program} logs={logs} isMobile title="Winter Log" />
+        </div>
+      )}
 
       {/* Notes Board */}
       <div ref={notesRef} style={{ scrollMarginTop: 70 }}>
