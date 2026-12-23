@@ -12,6 +12,7 @@ import Programs from "./Programs";
 import Library from "./Library";
 import LogPage from "./LogPage";
 import Settings from "./Settings";
+import Merch from "./Merch";
 import Seasons from "./Seasons";
 import Messages from "./Messages";
 import AIChat from "./AIChat";
@@ -656,6 +657,7 @@ export default function CoachApp({ onLogout }) {
           {page === "timers" && <Timers role="coach" athletes={pp.athletes} exercises={pp.exercises} isMobile={isMobile} />}
           {page === "messages" && <Messages isCoach currentUserId="coach" currentUserName="Coach" athletes={pp.athletes} isMobile={isMobile} />}
           {page === "settings" && <Settings {...pp} />}
+          {page === "merch" && <Merch isMobile={isMobile} />}
           {page === "ai-chat" && <AIChat isMobile={isMobile} isCoach athletes={pp.athletes} programs={pp.programs} logs={pp.logs} exercises={pp.exercises} baselines={pp.baselines} videoSubs={pp.videoSubs} />}
         </main>
       </div>
