@@ -2,8 +2,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase, supabaseUrl, supabaseAnonKey } from "../lib/supabase";
 import { mergeWeeks } from "../lib/mergeProgram";
+import { startPoll, loadWithRetry } from "../lib/poll";
+import { syncPrograms } from "../lib/programSync";
 import { setSandbox } from "../lib/sandbox";
 import { PILLAR_COLORS, GENERIC_COLORS, NAV_ITEMS } from "../lib/constants";
+import ConnectionProblem from "./ConnectionProblem";
 import Dashboard from "./Dashboard";
 import Board from "./Board";
 import Athletes from "./Athletes";
@@ -55,7 +58,8 @@ async function fetchAllLogs() {
       .order("date", { ascending: false })
       .order("id", { ascending: false })
       .range(from, from + PAGE - 1);
-    if (error) { console.error("fetchAllLogs page failed", error); break; }
+    // Throw rather than return a partial history that looks complete.
+    if (error) throw error;
     if (!data || data.length === 0) break;
     all = all.concat(data);
     if (data.length < PAGE) break;
@@ -83,6 +87,7 @@ export default function CoachApp({ onLogout }) {
   const [videoSubs, setVideoSubs] = useState([]);
   const [usePillars, setUsePillars] = useState(true);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [unreadMsgCount, setUnreadMsgCount] = useState(0);
   const [previewAthlete, setPreviewAthlete] = useState(null);
@@ -114,7 +119,7 @@ export default function CoachApp({ onLogout }) {
 
   // Load all data from Supabase
   useEffect(() => {
-    async function loadData() {
+    async function loadData(isStopped) {
       const [aRes, pRes, eRes, lRes, sRes, gRes, gaRes, bRes, vRes] = await Promise.all([
         supabase.from("athletes").select("*").order("created_at", { ascending: true }),
         supabase.from("programs").select("*").order("created_at", { ascending: true }),
@@ -126,6 +131,10 @@ export default function CoachApp({ onLogout }) {
         supabase.from("baselines").select("*").order("sort_order", { ascending: true }),
         supabase.from("video_submissions").select("*").order("created_at", { ascending: false }),
       ]);
+      // Without these the app would look empty, so keep trying instead of opening.
+      const failed = [aRes, pRes, eRes].find(r => r.error);
+      if (failed) throw failed.error;
+      if (isStopped()) return;
       setAthletes(aRes.data || []);
       setPrograms(pRes.data || []);
       setExercises(eRes.data || []);
@@ -137,35 +146,38 @@ export default function CoachApp({ onLogout }) {
       if (sRes.data) setUsePillars(sRes.data.use_pillars);
       setLoaded(true);
     }
-    loadData();
+    return loadWithRetry(loadData, () => setLoadFailed(true));
   }, []);
 
-  // Poll for programs and videos every 30 seconds
+  // Backstop for dropped live updates: programs and videos once a minute
   useEffect(() => {
     if (!loaded) return;
-    const poll = setInterval(async () => {
-      const [vRes, pRes] = await Promise.all([
+    return startPoll(async () => {
+      const [vRes, next] = await Promise.all([
         supabase.from("video_submissions").select("*").order("created_at", { ascending: false }),
-        // Same order as the first load. Without it the 30-second refresh handed programs
-        // back in whatever order the database chose, and lists reshuffled on screen.
-        supabase.from("programs").select("*").order("created_at", { ascending: true }),
+        // Fetches only what changed, in the same order as the first load.
+        syncPrograms(programsRef.current),
       ]);
       if (vRes.data) setVideoSubs(vRes.data);
-      if (pRes.data) setPrograms(pRes.data);
-    }, 30000);
-    return () => clearInterval(poll);
+      if (next) setPrograms(next);
+    }, 60000);
   }, [loaded]);
 
-  // Program changes saved anywhere else show up here at once, not on the next 30-second poll.
+  // Program changes saved anywhere else show up here at once, not on the next poll.
   useEffect(() => {
     if (!loaded) return;
+    let t = null;
     const channel = supabase.channel("coach-programs-realtime")
       .on("postgres_changes", { event: "*", schema: "public", table: "programs" }, async () => {
-        const { data } = await supabase.from("programs").select("*").order("created_at", { ascending: true });
-        if (data) setPrograms(data);
+        // A bulk edit sends one event per program; wait for the burst, then sync once.
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          const next = await syncPrograms(programsRef.current);
+          if (next) setPrograms(next);
+        }, 400);
       })
       .subscribe();
-    return () => supabase.removeChannel(channel);
+    return () => { clearTimeout(t); supabase.removeChannel(channel); };
   }, [loaded]);
 
   // Realtime subscription for logs — instant updates
@@ -192,11 +204,9 @@ export default function CoachApp({ onLogout }) {
   useEffect(() => {
     const fetchUnread = async () => {
       const { data } = await supabase.from("messages").select("id").eq("sender_role", "athlete").is("read_at", null);
-      setUnreadMsgCount(data?.length || 0);
+      if (data) setUnreadMsgCount(data.length);
     };
-    fetchUnread();
-    const iv = setInterval(fetchUnread, 15000);
-    return () => clearInterval(iv);
+    return startPoll(fetchUnread, 30000, { immediate: true });
   }, []);
 
   // Save helpers — update local state + Supabase
@@ -546,6 +556,7 @@ export default function CoachApp({ onLogout }) {
 
   const pendingVideoCount = pendingReviewCount(videoSubs);
 
+  if (!loaded && loadFailed) return <ConnectionProblem />;
   if (!loaded) return (
     <div className="t2p-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans', sans-serif" }}>
       <p style={{ color: "#71717A" }}>Loading…</p>

@@ -1,7 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { supabase, supabaseUrl, supabaseAnonKey } from "../lib/supabase";
 import { disablePushHere } from "../lib/push";
+import { loadWithRetry } from "../lib/poll";
+import ConnectionProblem from "../components/ConnectionProblem";
 import LoginPage from "../components/LoginPage";
 import CoachApp from "../components/CoachApp";
 import AthleteView from "../components/AthleteView";
@@ -92,7 +95,7 @@ async function upgradeLegacyAthlete(athlete) {
 }
 
 export default function Page() {
-  const [authState, setAuthState] = useState(null); // null = loading, 'login', 'coach', 'athlete'
+  const [authState, setAuthState] = useState(null); // null = loading, 'login', 'coach', 'athlete', 'unreachable'
   const [coachUser, setCoachUser] = useState(null);
   const [athleteUser, setAthleteUser] = useState(null);
   // Bumped when a legacy login is upgraded, so the athlete view reloads its data under
@@ -102,7 +105,12 @@ export default function Page() {
   useEffect(() => {
     let cancelled = false;
 
-    (async () => {
+    /*
+      "Could not check" is not "signed out" or "not an athlete". During the 2026-12-26
+      outage those were treated the same, so a failed lookup could drop an athlete into
+      the coach app or back to the code screen. A failure now throws and is retried.
+    */
+    const stopBoot = loadWithRetry(async () => {
       const stored = readStoredAthlete();
 
       // Show the athlete their program immediately on a cold start instead of
@@ -115,19 +123,26 @@ export default function Page() {
 
       const {
         data: { session },
+        error: sessionError,
       } = await supabase.auth.getSession();
       if (cancelled) return;
+      if (!session && isAuthRetryableFetchError(sessionError)) throw sessionError;
 
       if (session) {
         // A restored session is only a coach session if it does NOT map to a
         // row in athletes. Without this check every returning athlete was
         // dropped into the full coach app.
-        const { data: athlete } = await supabase
+        const { data: athlete, error: lookupError } = await supabase
           .from("athletes")
           .select("*")
           .eq("auth_user_id", session.user.id)
           .maybeSingle();
         if (cancelled) return;
+        if (lookupError) {
+          // Known athlete on this device: stay in their app, which retries its own loads.
+          if (stored) { setAuthState("athlete"); return; }
+          throw lookupError;
+        }
 
         if (athlete) {
           writeStoredAthlete(athlete, "session");
@@ -172,7 +187,7 @@ export default function Page() {
       if (stored) clearStoredAthlete();
       setAthleteUser(null);
       setAuthState("login");
-    })();
+    }, () => { if (!cancelled) setAuthState("unreachable"); });
 
     // Listen for auth changes. Keep this callback synchronous — awaiting
     // Supabase calls inside it can deadlock the auth client.
@@ -189,6 +204,7 @@ export default function Page() {
 
     return () => {
       cancelled = true;
+      stopBoot();
       subscription.unsubscribe();
     };
   }, []);
@@ -226,6 +242,8 @@ export default function Page() {
       </div>
     );
   }
+
+  if (authState === "unreachable") return <ConnectionProblem />;
 
   if (authState === "login") {
     return <LoginPage onCoachLogin={handleCoachLogin} onAthleteLogin={handleAthleteLogin} />;

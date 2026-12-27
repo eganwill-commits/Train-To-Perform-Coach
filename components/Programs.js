@@ -13,6 +13,7 @@ import ExerciseVideoControl from "./ExerciseVideoControl";
 import { MediaLink } from "./VideoPlayer";
 import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, sessionDate, hasSessionDate } from "../lib/weeks";
 import { fetchAllComments } from "../lib/comments";
+import { startPoll } from "../lib/poll";
 import { saveNoteReply } from "../lib/noteReplies";
 import { fetchNoteReads, isNoteUnread, sharedNote } from "../lib/noteReads";
 import { AttachmentDisplay } from "./MediaAttachments";
@@ -731,9 +732,8 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
     if (!program?.id || !program?.athlete_id) return;
     let live = true;
     const load = () => fetchNoteReads({ athleteId: program.athlete_id, programId: program.id }).then(m => { if (live) setNoteReads(m); });
-    load();
-    const iv = setInterval(load, 60000);
-    return () => { live = false; clearInterval(iv); };
+    const stop = startPoll(load, 60000, { immediate: true });
+    return () => { live = false; stop(); };
   }, [program?.id, program?.athlete_id]);
   programRef.current = program;
 
@@ -785,9 +785,7 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
     setAllComments(rows);
   }, []);
   useEffect(() => {
-    reloadComments();
-    const iv = setInterval(reloadComments, 30000);
-    return () => clearInterval(iv);
+    return startPoll(reloadComments, 30000, { immediate: true });
   }, [reloadComments, program.id]);
   // Cues carried forward from video feedback, shown read-only on the blocks they apply
   // to so the coach sees what the athlete sees. Edited from the athlete's video review.
@@ -797,9 +795,8 @@ function ProgramDetail({ program, programs, exercises, updateExercise, addExerci
     if (!id) { setVideoCues([]); return; }
     let live = true;
     const load = () => fetchCues(id).then(rows => { if (live) setVideoCues(rows); });
-    load();
-    const iv = setInterval(load, 60000);
-    return () => { live = false; clearInterval(iv); };
+    const stop = startPoll(load, 60000, { immediate: true });
+    return () => { live = false; stop(); };
   }, [program.athlete_id]);
 
   /*
