@@ -1,4 +1,5 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import { useState, useEffect, useRef, useCallback, Component } from "react";
 import { supabase } from "../lib/supabase";
 import { markAlertRead, markAllAlertsRead } from "../lib/alerts";
@@ -89,7 +90,6 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
   }, [athleteId]);
 
   useEffect(() => {
-    load();
     // Realtime, so feedback lands on the athlete's screen while they are in the app.
     // The poll is the backstop for a dropped socket - the coach must not be able to
     // leave feedback that simply never surfaces.
@@ -103,10 +103,10 @@ function AthleteAlertsBellInner({ athlete, isMobile, onNavigate }) {
       // realtime problem reach the render tree.
       console.error("alerts realtime subscribe failed", e);
     }
-    const iv = setInterval(load, 20000);
+    const stop = startPoll(load, 30000, { immediate: true });
     return () => {
       if (ch) { try { supabase.removeChannel(ch); } catch (e) { console.error("removeChannel failed", e); } }
-      clearInterval(iv);
+      stop();
     };
   }, [athleteId, load]);
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "t2p-v4";
+const CACHE_NAME = "t2p-v5";
 const PRECACHE = ["/"];
 
 self.addEventListener("install", (e) => {

@@ -1,4 +1,5 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import { readVideo } from "../lib/videoUpload";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { supabase, supabaseUrl, supabaseAnonKey } from "../lib/supabase";
@@ -135,9 +136,7 @@ export default function Messages({ isCoach, currentUserId, currentUserName, athl
       const { data } = await supabase.from("messages").select("athlete_id").eq("sender_role", "athlete").is("read_at", null);
       if (data) { const c = {}; data.forEach(m => { c[m.athlete_id] = (c[m.athlete_id] || 0) + 1; }); setUnreadCounts(c); }
     };
-    f();
-    const iv = setInterval(f, 15000);
-    return () => clearInterval(iv);
+    return startPoll(f, 30000, { immediate: true });
   }, [isCoach]);
 
   // Compress image to max dimension and JPEG quality

@@ -37,6 +37,9 @@ import { AttachmentDisplay } from "./MediaAttachments";
 import { mediaList } from "../lib/feedbackMedia";
 import { weekStartFromLabel, weekNumberLabel, currentWeekIndex as weekCurrentIndex, baselineColumnLabels, sessionDate, sessionDateISO as scheduledSessionISO, defaultDayId, hasSessionDate, sessionTag } from "../lib/weeks";
 import { fetchAllComments } from "../lib/comments";
+import { startPoll, loadWithRetry } from "../lib/poll";
+import { syncPrograms } from "../lib/programSync";
+import ConnectionProblem from "./ConnectionProblem";
 import { fetchCues, cuesForBlock } from "../lib/cues";
 import { buildMovementTopics, latestCoachWords, shortWeek } from "../lib/movementTimeline";
 import { markFeedbackSeen } from "../lib/feedbackSeen";
@@ -115,6 +118,9 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   const [groups, setGroups] = useState([]);
   const [baselines, setBaselines] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const programsRef = useRef(programs);
+  programsRef.current = programs;
   const [navOpen, setNavOpen] = useState(false);
   const [unreadMsgCount, setUnreadMsgCount] = useState(0);
   // What a tapped alert should land on. The page alone is not enough - the coach's
@@ -126,7 +132,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   const cats = Object.keys(colors);
 
   useEffect(() => {
-    async function load() {
+    async function load(isStopped) {
       const [pRes, eRes, lRes, vRes, gRes, bRes] = await Promise.all([
         supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true }),
         supabase.from("exercises").select("*"),
@@ -135,6 +141,10 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
         supabase.from("program_groups").select("*"),
         supabase.from("baselines").select("*").eq("athlete_id", athlete.id).order("sort_order", { ascending: true }),
       ]);
+      // Without these the athlete would see an empty program, so keep trying instead.
+      const failed = [pRes, eRes, lRes].find(r => r.error);
+      if (failed) throw failed.error;
+      if (isStopped()) return;
       setPrograms(pRes.data || []);
       setExercises(eRes.data || []);
       setLogs(lRes.data || []);
@@ -143,27 +153,26 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
       setBaselines(bRes.data || []);
       setLoaded(true);
     }
-    load();
+    return loadWithRetry(load, () => setLoadFailed(true));
   }, [athlete.id]);
 
-  // Poll for programs, videos, baselines every 30 seconds
+  // Backstop for dropped live updates: programs, videos, baselines once a minute
   useEffect(() => {
     if (!loaded) return;
-    const poll = setInterval(async () => {
-      const [pRes, vRes, bRes] = await Promise.all([
-        supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true }),
+    return startPoll(async () => {
+      const [next, vRes, bRes] = await Promise.all([
+        syncPrograms(programsRef.current, athlete.id),
         supabase.from("video_submissions").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: false }),
         supabase.from("baselines").select("*").eq("athlete_id", athlete.id).order("sort_order", { ascending: true }),
       ]);
-      if (pRes.data) setPrograms(pRes.data);
+      if (next) setPrograms(next);
       if (vRes.data) setVideoSubs(vRes.data);
       if (bRes.data) setBaselines(bRes.data);
-    }, 30000);
-    return () => clearInterval(poll);
+    }, 60000);
   }, [loaded, athlete.id]);
 
   /*
-    Coach changes reach the athlete right away, without a reload. The 30-second poll above
+    Coach changes reach the athlete right away, without a reload. The poll above
     stops while a phone has the app in the background, so a program changed while the
     phone was in a pocket showed the old version until it ticked. Now any change to this
     athlete's programs refetches them at once, and so does coming back to the app.
@@ -171,8 +180,8 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   useEffect(() => {
     if (!loaded) return;
     const refetch = async () => {
-      const { data } = await supabase.from("programs").select("*").eq("athlete_id", athlete.id).order("created_at", { ascending: true });
-      if (data) setPrograms(data);
+      const next = await syncPrograms(programsRef.current, athlete.id);
+      if (next) setPrograms(next);
     };
     const channel = supabase.channel(`athlete-programs-${athlete.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "programs", filter: `athlete_id=eq.${athlete.id}` }, () => { refetch(); })
@@ -211,11 +220,9 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   useEffect(() => {
     const fetchUnread = async () => {
       const { data } = await supabase.from("messages").select("id").eq("athlete_id", athlete.id).eq("sender_role", "coach").is("read_at", null);
-      setUnreadMsgCount(data?.length || 0);
+      if (data) setUnreadMsgCount(data.length);
     };
-    fetchUnread();
-    const iv = setInterval(fetchUnread, 15000);
-    return () => clearInterval(iv);
+    return startPoll(fetchUnread, 30000, { immediate: true });
   }, [athlete.id]);
 
   const addLog = useCallback(async (log) => {
@@ -380,6 +387,7 @@ export default function AthleteView({ athlete, onLogout, readOnly, initialProgra
   const regularPrograms = programs.some(isMenuProgram) ? programs.filter(p => !isMenuProgram(p)) : programs;
   const goSeason = (view) => { setPage(view === "last" ? "last-program" : "my-program"); };
 
+  if (!loaded && loadFailed) return <ConnectionProblem />;
   if (!loaded) return <div className="t2p-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans', sans-serif" }}><p style={{ color: "#71717A" }}>Loading…</p></div>;
 
   return (
@@ -535,9 +543,7 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
     setAllComments(rows);
   }, [athlete?.id]);
   useEffect(() => {
-    reloadComments();
-    const iv = setInterval(reloadComments, 30000);
-    return () => clearInterval(iv);
+    return startPoll(reloadComments, 30000, { immediate: true });
   }, [reloadComments]);
   // Cues the coach carried forward from video feedback. They follow the movement, not
   // the session, so the fix is on the card the next time he does the lift.
@@ -546,9 +552,8 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
     if (!athlete?.id) return;
     let live = true;
     const load = () => fetchCues(athlete.id).then(rows => { if (live) setCues(rows); });
-    load();
-    const iv = setInterval(load, 60000);
-    return () => { live = false; clearInterval(iv); };
+    const stop = startPoll(load, 60000, { immediate: true });
+    return () => { live = false; stop(); };
   }, [athlete?.id]);
   // Coach note read receipts: a shared day note is flagged until the athlete taps "Got it".
   const [noteReads, setNoteReads] = useState({});
@@ -558,9 +563,8 @@ function MyProgram({ programs, setPrograms, exercises, colors, cats, isMobile, a
     if (!athlete?.id) return;
     let live = true;
     const load = () => fetchNoteReads({ athleteId: athlete.id }).then(m => { if (live) setNoteReads(m); });
-    load();
-    const iv = setInterval(load, 60000);
-    return () => { live = false; clearInterval(iv); };
+    const stop = startPoll(load, 60000, { immediate: true });
+    return () => { live = false; stop(); };
   }, [athlete?.id]);
   const acknowledgeNote = async (programId, day) => {
     setMarkingNote(day.id);

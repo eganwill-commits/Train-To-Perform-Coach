@@ -1,4 +1,5 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import { useState, useEffect } from "react";
 import { Badge, Btn, Card, Input, Modal, Select, EmptyState, AutoGrow } from "./ui";
 import { raiseAlertReplacing, fetchAlertReceipts, ALERT_KIND, ALERT_PAGE } from "../lib/alerts";
@@ -91,11 +92,10 @@ export default function Athletes({ athletes, updateProgram, programs, exercises,
   useEffect(() => {
     let cancelled = false;
     if (!detail) { setVideoReceipts({}); return; }
-    fetchAlertReceipts(detail, "video_submissions").then(m => { if (!cancelled) setVideoReceipts(m); });
-    const iv = setInterval(() => {
-      fetchAlertReceipts(detail, "video_submissions").then(m => { if (!cancelled) setVideoReceipts(m); });
-    }, 20000);
-    return () => { cancelled = true; clearInterval(iv); };
+    const stop = startPoll(
+      () => fetchAlertReceipts(detail, "video_submissions").then(m => { if (!cancelled) setVideoReceipts(m); }),
+      30000, { immediate: true });
+    return () => { cancelled = true; stop(); };
   }, [detail]);
 
   /*

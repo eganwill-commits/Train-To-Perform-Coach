@@ -1,4 +1,5 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, EmptyState } from "./ui";
 import { buildBoard, fetchBoardExtras, closeItem, STATUS, ITEM, shortDate } from "../lib/board";
@@ -42,9 +43,7 @@ export default function Board({ athletes, programs, logs, videoSubs, updateVideo
 
   const reload = useCallback(async () => { setExtras(await fetchBoardExtras()); }, []);
   useEffect(() => {
-    reload();
-    const iv = setInterval(() => { if (!document.hidden) reload(); }, 60000);
-    return () => clearInterval(iv);
+    return startPoll(reload, 60000, { immediate: true });
   }, [reload]);
 
   const board = useMemo(() => extras ? buildBoard({ athletes, programs, logs, videoSubs, extras }) : null,

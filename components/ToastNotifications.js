@@ -1,9 +1,14 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "../lib/supabase";
 
 const TOAST_DURATION = 6000;
-const POLL_INTERVAL = 5000;
+const POLL_INTERVAL = 15000;
+// Slower in a background tab, but not off: desktop notifications come from here.
+const HIDDEN_POLL_INTERVAL = 60000;
+// Longer than any gap between checks, so a note cannot fall between two of them.
+const NOTE_LOOKBACK = 10 * 60000;
 
 function ToastItem({ toast, onDismiss }) {
   const [exiting, setExiting] = useState(false);
@@ -85,7 +90,7 @@ export default function ToastNotifications({ isCoach, currentUserId, onNavigate 
     }
   }, []);
 
-  // Poll for new messages every 5 seconds
+  // Poll for new messages and notes
   useEffect(() => {
     const myRole = isCoach ? "coach" : "athlete";
 
@@ -124,8 +129,8 @@ export default function ToastNotifications({ isCoach, currentUserId, onNavigate 
       } else {
         q = q.eq("author_role", "athlete");
       }
-      // Only get notes from last 60 seconds to avoid old ones
-      const cutoff = new Date(Date.now() - 60000).toISOString();
+      // Recent notes only; seenNoteIds stops one being announced twice
+      const cutoff = new Date(Date.now() - NOTE_LOOKBACK).toISOString();
       q = q.gt("created_at", cutoff);
       const { data } = await q;
       if (!data) return;
@@ -148,15 +153,10 @@ export default function ToastNotifications({ isCoach, currentUserId, onNavigate 
       });
     };
 
-    // Initial poll (seed seen IDs)
-    pollMessages().then(() => pollNotes());
-
-    const iv = setInterval(() => {
-      pollMessages();
-      pollNotes();
-    }, POLL_INTERVAL);
-
-    return () => clearInterval(iv);
+    // The first run seeds the seen IDs. One after the other, and never overlapping: this
+    // check fired every 5 seconds regardless and drove the 2026-12-26 outage.
+    return startPoll(async () => { await pollMessages(); await pollNotes(); }, POLL_INTERVAL,
+      { immediate: true, hiddenMs: HIDDEN_POLL_INTERVAL });
   }, [isCoach, currentUserId, addToast]);
 
   if (toasts.length === 0) return null;

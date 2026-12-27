@@ -1,4 +1,5 @@
 "use client";
+import { startPoll } from "../lib/poll";
 import SeenBadge, { seenAtFor } from "./SeenBadge";
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "../lib/supabase";
@@ -91,23 +92,22 @@ export default function AlertsBell({ logs, setLogs, videoSubs, setVideoSubs, ath
   }, []);
 
   /*
-    Poll once on mount, then every 15s - and only while the tab is visible.
+    Poll once on mount, then every 30s - and only while the tab is visible.
 
     This effect used to depend on `since`, which is rebuilt from Date.now() on every
     render. Every pull set state, the re-render produced a new `since`, the effect tore
-    down and immediately pulled again: an endless request loop that ignored the 15s timer.
+    down and immediately pulled again: an endless request loop that ignored the timer.
     On 2026-11-10 one open coach tab sent ~2.3M requests and took the database down for
     every athlete. The windows are now computed inside pull, so the effect runs once.
   */
   useEffect(() => {
     let alive = true;
-    let inFlight = false;
     const pull = async () => {
-      if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
-      inFlight = true;
       try {
-        const sinceNow = new Date(Date.now() - LOOKBACK_DAYS * 86400000).toISOString();
-        const repliesSinceNow = new Date(Date.now() - REPLIES_DAYS * 86400000).toISOString();
+        // To the minute, so the two bells on a phone ask the same question and share the answer.
+        const minute = Math.floor(Date.now() / 60000) * 60000;
+        const sinceNow = new Date(minute - LOOKBACK_DAYS * 86400000).toISOString();
+        const repliesSinceNow = new Date(minute - REPLIES_DAYS * 86400000).toISOString();
         const [msgRes, noteRes, readRes, comRes, coachComs] = await Promise.all([
           supabase.from("messages").select("*").eq("sender_role", "athlete").is("read_at", null).order("created_at", { ascending: false }).limit(10),
           supabase.from("athlete_notes").select("*").eq("author_role", "athlete").gt("created_at", sinceNow).order("created_at", { ascending: false }).limit(30),
@@ -124,19 +124,13 @@ export default function AlertsBell({ logs, setLogs, videoSubs, setVideoSubs, ath
         else setReadKeys(new Set([...readRes.keys, ...localReads.current]));
       } catch (e) {
         console.error("alerts: pull failed", e);
-      } finally {
-        inFlight = false;
       }
     };
-    pull();
-    const iv = setInterval(pull, 15000);
-    // Catch up straight away when the coach comes back to the tab.
-    const onVis = () => { if (!document.hidden) pull(); };
-    document.addEventListener("visibilitychange", onVis);
+    // Never overlaps, pauses while hidden, and catches up when the coach comes back.
+    const stop = startPoll(pull, 30000, { immediate: true });
     return () => {
       alive = false;
-      clearInterval(iv);
-      document.removeEventListener("visibilitychange", onVis);
+      stop();
     };
   }, []);
 
